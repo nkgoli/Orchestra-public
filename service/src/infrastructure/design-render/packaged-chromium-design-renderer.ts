@@ -28,6 +28,8 @@ export interface PackagedChromiumDesignRendererOptions {
   readonly softwareRendering?: () => boolean;
   /** Check host pressure once the shared render queue admits this revision. */
   readonly allowPairedScreens?: () => boolean;
+  /** Allow two offline playtest viewports only on a recent positive resource sample. */
+  readonly allowPairedTrials?: () => boolean;
   readonly spawn?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
   /** Calls back after the given time unless cancelled; a real timer by default. */
   readonly schedule?: (callback: () => void, delayMs: number) => () => void;
@@ -218,7 +220,17 @@ export class PackagedChromiumDesignRenderer implements DesignScreenRendererPort 
     const run = this.#queue.then(async () => {
       if (await this.unavailable() || input.files.length > 64 || !input.widths.length || input.widths.length > 2 ||
           input.files.reduce((n, [, file]) => n + file.length, 0) > 24 * 1024 * 1024) return;
-      const request = JSON.stringify({ ...input, files: input.files.map(([path, data]) => [path, Buffer.from(data).toString("base64")]) });
+      // Remain serial if a pressure sensor is absent or fails. Never forward
+      // caller-supplied worker flags. The worker rechecks the decoded bundle.
+      let pairedTrials = false;
+      if (input.widths.length === 2 && input.widths[0] !== input.widths[1] &&
+          input.scenario !== "aquarium" && input.scenario !== "koi") {
+        try { pairedTrials = this.#options.allowPairedTrials?.() === true; }
+        catch { /* Serial verification remains available. */ }
+      }
+      const request = JSON.stringify({ entry: input.entry, widths: input.widths, scenario: input.scenario,
+        ...(pairedTrials ? { pairedTrials: true } : {}),
+        files: input.files.map(([path, data]) => [path, Buffer.from(data).toString("base64")]) });
       const expected = input.scenario && BROWSER_FEATURES[input.scenario];
       const lines = await this.#run(request, expected ? 45_000 : 20_000, 4096, true);
       if (lines.length !== 1) return;

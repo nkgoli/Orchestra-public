@@ -114,6 +114,15 @@ export function firstVisibleOutputTimings() {
   };
 }
 
+/** Execution time is cumulative across calls. Parallel operations can overlap in wall time. */
+function browserOperationTiming({ queue, execution }) {
+  const sum = samples => samples.reduce((total, ms) => total + ms, 0);
+  return {
+    queueMs: { ...distribution(queue), cumulative: sum(queue) },
+    executionMs: { ...distribution(execution), cumulative: sum(execution), over5s: execution.filter(ms => ms > 5_000).length },
+  };
+}
+
 /** Count completed or failed browser dispatches once, with no arguments or free-form labels. */
 export function browserTimings() {
   const categories = ["browserNavigation", "browserSnapshot", "browserScreenshot", "browserWait",
@@ -138,7 +147,7 @@ export function browserTimings() {
     },
     summary() {
       return groups.size ? { browserTimings: Object.fromEntries([...groups].map(([operation, samples]) =>
-        [operation, { queueMs: distribution(samples.queue), executionMs: distribution(samples.execution) }])) } : {};
+        [operation, browserOperationTiming(samples)])) } : {};
     },
   };
 }

@@ -1,11 +1,11 @@
 /** Offline GLB identity controls. No browser, GPU, project files or provider are needed. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { flatModelParts } from "../../integrations/acp/browser-runtime/launchers/playtest.mjs";
+import { flatModelParts, pondModelParts } from "../../integrations/acp/browser-runtime/launchers/playtest.mjs";
 import { observeRenderer } from "../../integrations/acp/browser-runtime/launchers/playtest-scenes.mjs";
 
 /** A distinct triangle for each part, with two bytes of GLB alignment between index and vertex buffers. */
-function fixture(names = ["carapace", "head", "hind-foot"], shift = 0) {
+function fixture(names = ["carapace", "head", "hind-foot"], shift = 0, rig = false) {
   const data = Buffer.alloc(names.length * 44);
   const nodes = [], meshes = [], accessors = [], bufferViews = [], children = [];
   const group = { isGroup: true, name: "Imported", visible: true, children };
@@ -24,8 +24,28 @@ function fixture(names = ["carapace", "head", "hind-foot"], shift = 0) {
       children: [], position: { clone() {} }, getWorldPosition: () => ({ project: () => ({ x: .1, y: .2, z: 0 }) }),
       geometry: { attributes: { position: { array: positions } }, index: { array: indices } } });
   }
-  const json = JSON.stringify({ asset: { version: "2.0" }, buffers: [{ byteLength: data.length }],
-    bufferViews, accessors, nodes, meshes, scenes: [{ nodes: nodes.map((_, i) => i) }] });
+  const roots = nodes.map((_, i) => i);
+  const metadata = { asset: { version: "2.0" }, buffers: [{ byteLength: data.length }],
+    bufferViews, accessors, nodes, meshes, scenes: [{ nodes: roots }] };
+  if (rig) {
+    nodes.forEach(node => { node.skin = 0; });
+    const first = nodes.length;
+    nodes.push({ children:[first+1] }, {}, { children:[first,...roots] });
+    metadata.skins = [{ joints:[first,first+1] }];
+    metadata.animations = [{ name:"Swim" }];
+    metadata.scenes = [{ nodes:[first+2] }];
+    for (const child of children) {
+      child.isSkinnedMesh = true;
+      child.skeleton = { bones:[{},{}] };
+      const attrs = child.geometry.attributes;
+      attrs.position.count = 3;
+      attrs.skinIndex = attrs.skinWeight = { count:3 };
+    }
+    group.position = children[0].position;
+    group.getWorldPosition = children[0].getWorldPosition;
+    group.traverseVisible = fn => children.filter(n => n.visible).forEach(fn);
+  }
+  const json = JSON.stringify(metadata);
   const chunk = Buffer.from(json.padEnd(Math.ceil(json.length / 4) * 4));
   const bytes = Buffer.alloc(28 + chunk.length + data.length);
   [0x46546c67, 2, bytes.length, chunk.length, 0x4e4f534a].forEach((value, i) => bytes.writeUInt32LE(value, i * 4));
@@ -169,7 +189,7 @@ function batchedSchool(context) {
   const tools = window.__THREE_DEVTOOLS__;
   tools.dispatchEvent(new CustomEvent("observe",{detail:renderer}));
   renderer.render(scene,{isCamera:true,matrixWorld:world,projectionMatrix:world});
-  return { parts,frames,renderer,models,
+  return { parts,frames,renderer,models,canvas,tools,scene,
     sample:(mask,loaded=models)=>tools.pond(canvas,{fish:[{},{},{}],food:0,byInstance:true,models:loaded},mask) };
 }
 
@@ -205,4 +225,39 @@ test("ambiguous batches, changed GLB bytes and unsynchronized parts are never hi
   parts[3].visible = false;
   assert.equal(await sample(1),undefined);
   assert.equal(frames.length,1);
+});
+
+test("a skinned leader and an instanced rig need two distinct matched exports and live swim actions", async context => {
+  const { parts, frames, canvas, tools, scene } = batchedSchool(context);
+  const hero = fixture(["Body","Tail","Dorsal"],0,true), school = fixture(["Body","Fin"],0,true);
+  assert.equal(flatModelParts(hero.bytes,true), undefined, "rigged poses are not flat batches");
+  const models = [hero,school].map(f => pondModelParts(f.bytes));
+  assert.ok(models.every(m => m.rigged));
+  const sample = (mask, pair=models) => tools.pond(canvas, { fromRenderer:true, models:pair }, mask);
+  const animate = group => {
+    const action = { getClip:()=>({ name:"Swim" }), getRoot:()=>group, isRunning:()=>true };
+    const mixer = { getRoot:()=>group, clipAction:()=>action };
+    tools.dispatchEvent(new CustomEvent("observe",{detail:mixer}));
+    mixer.clipAction();
+    return action;
+  };
+  parts.splice(0,2);
+  parts.forEach((part,i) => { part.geometry = school.children[i].geometry; });
+  scene.traverseVisible = fn => [hero.group,...hero.children,...parts].filter(n=>n.visible).forEach(fn);
+  animate(hero.group);
+  assert.equal(await sample(1), undefined);
+  const action = animate(school.group);
+  assert.equal(await sample(1,[models[0],models[0]]), undefined);
+  assert.deepEqual((await sample(2)).fish.map(f => f.id), [0,1,2]);
+  assert.deepEqual(frames.at(-1), [[1,0],[1,0]]);
+  await sample(null);
+  assert.deepEqual(frames.at(-1), [[1,1],[1,1]]);
+  parts.push({...parts[0]});
+  assert.equal(await sample(1), undefined, "duplicate geometry is ambiguous");
+  parts.pop();
+  parts[0].geometry.index.array.reverse();
+  assert.equal(await sample(1), undefined, "mutated geometry is no longer the exported asset");
+  parts[0].geometry.index.array.reverse();
+  action.isRunning = () => false;
+  assert.equal(await sample(1), undefined, "inactive animation cannot identify a school");
 });

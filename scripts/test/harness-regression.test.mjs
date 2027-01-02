@@ -210,6 +210,31 @@ test("token and identical read savings require complete verified cohorts, and li
   assert.equal(compare().efficiency.repeatedReads.savingsPercent, null);
 });
 
+test("tracker targets use matched deliveries and treat missing coverage and zero baselines as inconclusive", () => {
+  const run = (id, ms, time, count, totalTokens) => ({ ...baseline[0], ...identity(id), elapsedMs: time,
+    featureResults: structuredClone(baseline[0].featureResults), efficiency: { start: { toSlotMs: ms },
+      reads: { observed: 5, repeated: count, files: { observed: 5, repeated: count } }, usage: { totalTokens } } });
+  const before = [1, 2, 3].map(id => run(id, 20_000, 120_000, 2, 1000));
+  const after = [4, 5, 6].map(id => run(id, 14_999, 90_000, 1, 700));
+  const score = (rows = after) => compareHarnessRuns(before, rows).comparisons[0].targets;
+  assert.deepEqual(score(), { firstSlotUnder15s: "met", delivery25Percent: "met", repeatedFileReads50Percent: "met", tokens30Percent: "met" });
+  assert.ok(Object.values(score([4, 5, 6].map(id => run(id, 15_000, 90_001, 2, 701)))).every(s => s === "open"));
+  for (const rows of [after.slice(0, 2), [...after, run(7, 1, 1, 0, 1)],
+    [{ ...after[0], outcome: "incomplete" }, ...after.slice(1)], [{ ...after[0], featureResults: [] }, ...after.slice(1)]]) {
+    assert.ok(Object.values(score(rows)).every(s => s === "inconclusive"));
+  }
+  const usage = () => compareHarnessRuns(before, after).comparisons[0].efficiency.usage;
+  assert.equal(usage().cacheReadTokens.savingsPercent, null);
+  for (const row of [...before, ...after]) row.efficiency.usage.cacheReadTokens = before.includes(row) ? 500 : 400;
+  assert.equal(usage().cacheReadTokens.savingsPercent, 20);
+  assert.equal(usage().inputTokens.candidate.count, 0);
+  delete after[0].efficiency.reads.files;
+  assert.equal(score().repeatedFileReads50Percent, "inconclusive");
+  assert.equal(score().tokens30Percent, "met");
+  for (const row of before) row.efficiency.usage.totalTokens = 0;
+  assert.equal(score().tokens30Percent, "inconclusive");
+});
+
 test("compare first slot and confirmed rereads separately from image paths and missing measurements", async () => {
   const measured = (rows, toSlotMs, repeated) => rows.map(row => ({ ...row, efficiency: {
     start: { toSlotMs }, reads: { observed: 8, repeated: 4, files: { observed: 5, repeated },

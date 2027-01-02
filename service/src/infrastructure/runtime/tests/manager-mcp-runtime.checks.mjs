@@ -236,8 +236,9 @@ export async function verifyContract() {
       assert.match(standalone, /save it before optional implementation research.*required by the brief/u);
       assert.match(standalone, /each criterion and evidence bullet to 300 characters/u);
       assert.match(standalone, /saved artifacts and no holds.*submitPlanning.*only on confirmed advancement/u);
+      assert.match(standalone, /stage\.doneWhen.*independent private outputs.*all ready assignments/u);
       assert.match(standalone, /design_screen_edit.*saved expectedRevision.*exact replacements/u);
-      assert.match(standalone, /repeated SVG details.*htmlParts:.*values:/u);
+      assert.match(standalone, /repeated SVG details.*htmlParts:.*rows:.*values:/u);
       assert.match(standalone, /custom look omit theme/u);
       assert.match(standalone, /Before the first save.*4\.5:1.*background and surface.*disappears in each state/u);
       assert.match(standalone, /Cite screen ids instead of copying markup/u);
@@ -1101,7 +1102,7 @@ export async function verifyContract() {
     assert.match(managerTools, /instructions: z\.string\(\)\.min\(1\)\.max\(3000\)\.describe\("A one-sentence goal, then concise bullet points .* any file or screen hints you already know\./u,
       "delegate_work asks for a short goal with optional source hints (ADR-305/397)");
     assert.match(managerTools, /const bullet = z\.string\(\)\.min\(1\)\.max\(300\);/u);
-    assert.match(managerTools, /acceptanceCriteria: z\.array\(bullet\)\.min\(1\)\.max\(64\)\.describe\("Done when: concise bullet points, each one checkable outcome of at most 300 characters\."\), evidenceRequirements: z\.array\(bullet\)/u);
+    assert.match(managerTools, /acceptanceCriteria: z\.union\(\[z\.array\(bullet\)\.min\(1\)\.max\(64\), z\.literal\("stage\.doneWhen"\)\].*at most 300 characters.*evidenceRequirements: z\.array\(bullet\)/u);
     assert.match(managerTools, /Let the owner choose the design and tools, inspect the result and deliver a usable file/u);
     assert.match(managerTools, /Delegate directly when the outcome, scope, owner and dependencies are clear\./u);
     const delegateWork = managerTools.slice(managerTools.indexOf("delegate_work: {"), managerTools.indexOf("diagram_list: {"));

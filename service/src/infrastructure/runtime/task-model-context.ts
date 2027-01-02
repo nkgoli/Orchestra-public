@@ -5,6 +5,13 @@ import { fitSourceBrief } from "./task-source-brief.js";
 import { briefLinkedTaskHandoff } from "./linked-task-handoff.js";
 import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../../ports/index.js";
 
+/** Only an exact, fully delivered map may be reused in the same live Task attempt. */
+export interface SourceBriefDelivery {
+  readonly held?: boolean;
+  /** Ephemeral output for this render only. Never attach to a Task or its recovery packet. */
+  readonly receipt?: { complete: boolean };
+}
+
 /** The default starting-brief size; ADR-327: the human sets it (subagentContextKib). */
 const CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT = 64 * 1_024;
 function handoffReference(handoff: NonNullable<NonNullable<ManagedWorkTaskContext["projectBaseline"]>["linkedTaskHandoff"]>) {
@@ -81,7 +88,8 @@ function taskBriefView(task: ManagedWorkTaskContext, resolvedContext: CodingAgen
 export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedContext: CodingAgentResolvedTaskContext,
   contextByteLimit: number = CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT,
   warning?: (observation: { readonly code: "CONSULTANT_WORKING_CONTEXT_BUDGET_EXCEEDED";
-    readonly counters: { readonly contextBytes: number; readonly contextByteLimit: number } }) => void) {
+    readonly counters: { readonly contextBytes: number; readonly contextByteLimit: number } }) => void,
+  sourceBrief?: SourceBriefDelivery) {
   const { projectBaseline: _projectBaseline, workingSet: _workingSet, ...taskWithoutDetachedEvidence } = task;
   const taskAuthority = taskBriefView(taskWithoutDetachedEvidence, resolvedContext);
   // ADR-397: the memory records selected for this Task travel with it; the project index, its hashes and counters stay in the
@@ -181,6 +189,7 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
   const sourceKnowledge = task.projectBaseline?.sourceKnowledge;
   if (sourceKnowledge) {
     const hints = fitSourceBrief(sourceKnowledge, value => escapedBytes({ ...bootstrap, sourceKnowledge: value }) <= contextByteLimit);
+    if (sourceBrief?.receipt) sourceBrief.receipt.complete = hints === sourceKnowledge;
     if (hints) return { ...bootstrap, sourceKnowledge: hints };
   }
   return bootstrap;
@@ -188,7 +197,7 @@ export function taskBootstrapContext(task: ManagedWorkTaskContext, resolvedConte
 
 /** Same-attempt replies replace current continuity, including explicit absence. */
 export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLimit = CONSULTANT_WORKING_CONTEXT_BYTE_LIMIT,
-  linkedHandoffHeld = false) {
+  linkedHandoffHeld = false, sourceBrief?: SourceBriefDelivery) {
   const workingSet = task.workingSet === undefined ? null : compactWorkingSet(task.workingSet);
   const linkedTaskHandoff = task.projectBaseline?.linkedTaskHandoff ?? null;
   const continuity = { workingSet, linkedTaskHandoff: linkedTaskHandoff === null ? null :
@@ -202,8 +211,13 @@ export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLim
   // Replace hints even when their source was renamed, deleted or can no longer be observed.
   const sourceKnowledge = task.projectBaseline.sourceKnowledge ?? null;
   if (sourceKnowledge) {
+    if (sourceBrief?.held) {
+      const held = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: { unchanged: true } };
+      if (escapedBytes(held) <= contextByteLimit) return held;
+    }
     const hints = fitSourceBrief(sourceKnowledge, value =>
       escapedBytes({ ...versioned, selectedMemoryHeads: heads, sourceKnowledge: value }) <= contextByteLimit);
+    if (sourceBrief?.receipt) sourceBrief.receipt.complete = hints === sourceKnowledge;
     if (hints) return { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: hints };
   }
   const project = { section: "project", tool: "get_current_task_context" } as const;

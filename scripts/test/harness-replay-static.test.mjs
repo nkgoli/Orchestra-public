@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { replayDelivery } from "../harness-features.mjs";
+import { evaluateHarnessRun } from "../harness-evaluation.mjs";
 import { prepareReplayStatics, readReplayStaticBody, replayRedirect } from "../harness-replay-static.mjs";
 
 const digest = bytes => "sha256:" + createHash("sha256").update(bytes).digest("hex");
@@ -53,6 +54,57 @@ test("only an inert immediate refresh to a local descendant can identify a repla
       "app/index.html#start", "app/index.html?state=1", "app/.hidden/index.html", "app/%2e%2e/index.html"]
       .map(path => html(refresh.replace("app/index.html", path))),
   ]) assert.equal(await replayRedirect("output/index.html", bytes), undefined);
+});
+
+test("a passive nested alias may return only to its exact delivery root", async () => {
+  const alias = "output/gallery/copy/index.html";
+  const target = "../../index.html";
+  const page = (url, href = url, icon = "data:,", extra = "") => Buffer.from(
+    '<!doctype html><head><link rel="icon" href="' + icon + '">' +
+    '<meta http-equiv="refresh" content="0;url=' + url + '"></head>' +
+    '<body><p><a href="' + href + '">Open</a></p>' + extra + '</body>');
+  assert.equal(await replayRedirect(alias, page(target)), "output/index.html");
+  assert.equal(await replayRedirect("site/index.html", page("../index.html")), "index.html");
+  for (const bad of ["../index.html", "../../../index.html", "../../app/index.html", ".././../index.html",
+    "../../index.html#part", "../../index.html?v=1", "../%2e%2e/index.html", "/index.html", "https://invalid.test/index.html"])
+    assert.equal(await replayRedirect(alias, page(bad)), undefined);
+  for (const html of [page(target, "../index.html"), page(target, target, "remote.ico"),
+    page(target, target, "data:,", "<script>void 0</script>"),
+    page(target, target, "data:,", '<a href="other.html"></a>')])
+    assert.equal(await replayRedirect(alias, html), undefined);
+  for (const path of ["output/../index.html", "output/tests/demo/index.html", "output/gallery/output/index.html"])
+    assert.equal(await replayRedirect(path, page(target)), undefined);
+});
+
+test("a reverse alias cannot borrow the destination or stale bytes from another receipt", async () => {
+  const root = "output/index.html", alias = "output/lesson/site/index.html";
+  const files = {
+    [root]: Buffer.from("<html><body>Quiz</body></html>"),
+    [alias]: Buffer.from('<html><meta http-equiv="refresh" content="0;url=../../index.html"><body></body></html>'),
+  };
+  const receipt = (id, names) => ({
+    id, files: names, checkRefs: ["owner"], evidenceRefs: names, policy: "projectOutput",
+    source: { workItemId: id, outputRevision: "revision-" + id, submissionId: "submission-" + id },
+    report: {
+      taskId: id, attemptId: "attempt-" + id,
+      files: names.map(path => ({ path, referenceId: path, digest: digest(files[path]) })),
+      checks: [{ name: "export", referenceId: "owner", outcome: "passed", required: true, files: names }],
+    },
+  });
+  const entries = [];
+  const check = (receipts, stale) => evaluateHarnessRun({ id: "quiz" }, {
+    project: "quiz", mode: "oneShot", openingMessages: 1, result: "settled", accepted: true,
+    phases: ["done"], tasks: receipts.map(() => "CLOSED"), receipts,
+  }, async (_, path) => path === stale ? Buffer.from("changed") : files[path], undefined, async input => {
+    entries.push(input.entry);
+    return [];
+  });
+  const pair = receipt("both", [alias, root]);
+  await check([pair]);
+  assert.deepEqual(entries.splice(0), ["index.html"]);
+  await check([receipt("copy", [alias]), receipt("source", [root])]);
+  for (const path of [alias, root]) assert.ok((await check([pair], path)).gaps.includes("changed-file"));
+  assert.deepEqual(entries, []);
 });
 
 test("only the selected page can load a passive dependency during independent replay", async () => {

@@ -79,7 +79,11 @@ function observe(scenario) {
         /\b(?:pay|publish|send|delete|download|buy|remove|submit|share)\b/iu.test(label)) continue;
     // Exclude decorative subparts, captions and duplicate nested labels.
     if (pieces.length >= 32 || pieces.some(p => elements[p.index].contains(el))) continue;
-    pieces.push({ ...center, index, dog });
+    // Decorative award icons can reuse the pickup artwork. Keep them as
+    // candidates until the final counter, win text and reset control agree.
+    const badge = treat && el instanceof SVGSVGElement && el.matches('[aria-hidden="true"]') &&
+      /\bicon\b/iu.test(identity) && !el.closest(buttons + ",[tabindex]") && !el.querySelector(buttons + ",[tabindex]");
+    pieces.push({ ...center, index, dog, badge });
   }
   const result = { controls, lines: [...lines.values()].map(parts => compact(parts
     .sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
@@ -117,7 +121,7 @@ function count(state, quizResult = false) {
   // A standalone completion indicator tracks questions attempted, not answers correct.
   // Keep conflicting scores ambiguous, and never accept progress alone as a result.
   const lines = quizResult ? state.lines.filter(line =>
-    !/^\d+\s*(?:\/|of)\s*3\s+(?:questions?\s+)?completed?[.!]?$/iu.test(line)) : state.lines;
+    !/^\d+\s*(?:\/|of)\s*3\s+(?:questions?\s+)?(?:completed?|answered)[.!]?$/iu.test(line)) : state.lines;
   const text = lines.join(" ").replace(/\b(?:q|question|step)\s*\d+\s*(?:\/|of)\s*3\b/giu, "");
   const all = text.matchAll(/\b(\d+)\s*(?:\/|(?:out )?of)\s*3\b/giu);
   const counts = new Set(Array.from(all, match => Number(match[1])));
@@ -159,8 +163,15 @@ function feedback(state, before) {
   // A newly revealed numeric correction can distinguish a wrong response. Check
   // the displayed answer against our calculation, never the page's answer key.
   const corrections = state.lines.filter(line => !before?.lines.includes(line)).flatMap(line => {
-    const match = /^(?:the )?(?:correct )?answer is\s+(-?\d{1,9}(?:\.\d+)?)[.!]?$/iu.exec(line.replace(/−/gu, "-"));
-    return match ? [Number(match[1])] : [];
+    const match = /^(?:the )?(?:correct )?answer is\s+(-?\d{1,9}(?:\.\d+)?)(?:[.!]\s+(.+))?[.!]?$/iu.exec(line.replace(/[−–]/gu, "-"));
+    if (!match) return [];
+    if (!match[2]) return [Number(match[1])];
+    // Some quizzes append the worked equation on the same line. Verify both
+    // the original operands and both results. Never ignore arbitrary suffixes.
+    const worked = /^(-?\d{1,5}(?:\.\d+)?\s*[+×x*/÷-]\s*-?\d{1,5}(?:\.\d+)?)\s*=\s*(-?\d{1,9}(?:\.\d+)?)[.!]?$/iu.exec(match[2]);
+    if (!worked) return [];
+    if (!before || worked[1].replace(/\s/gu, "") !== question(before)?.key) return [Infinity];
+    return [Number(match[1]), Number(worked[2])];
   });
   if (before && corrections.length) {
     const expected = question(before)?.answer;
@@ -251,7 +262,7 @@ async function dogFlow(io, initial, verdict) {
   const counter = count(state);
   if (counter !== undefined && counter !== 0) return;
   verdict.fill("inconclusive");
-  const origin = state.dog, hadReplay = Boolean(replay(state));
+  const origin = state.dog, pickups = state.treats.slice(), hadReplay = Boolean(replay(state));
   // A persistent instruction such as "Collect all three treats" does not
   // establish a win and must not disqualify a correctly reset board.
   const directions = new Set(state.lines);
@@ -267,8 +278,15 @@ async function dogFlow(io, initial, verdict) {
     const target = dog ? state.treats.sort((a, b) => distance(dog, a) - distance(dog, b))[0] : state.treats[0];
     let followed = false;
     await io.press(target);
-    const collected = s => s.treats.length === 3 - step && s.treats.every(p => distance(p, target) > 4) &&
-      (counter === undefined || count(s) === step || (step === 3 && count(s) === undefined && finished(s)));
+    const collected = s => {
+      // A result card can show decorative copies of the collected items.
+      // Never discount a live control, the original sprite or a remaining
+      // pickup at any starting location, even if the page claims a win.
+      if (step === 3 && s.treats.length && counter === 0 && count(s) === 3 && finished(s) && replay(s))
+        return s.treats.every(p => p.badge && pickups.every(q => q.index !== p.index && distance(p,q) > 4));
+      return s.treats.length === 3 - step && s.treats.every(p => distance(p, target) > 4) &&
+        (counter === undefined || count(s) === step || (step === 3 && count(s) === undefined && finished(s)));
+    };
     state = await io.until(s => {
       if (dog && s.dog && distance(dog, s.dog) >= 8 && distance(s.dog, target) < distance(dog, target) * 0.6) followed = true;
       return collected(s) && (step < 3 || finished(s) || replay(s));

@@ -334,6 +334,8 @@ export async function verifyContract() {
   await assertContractCase("PM-125: only a witnessed interaction at every assigned width earns a receipt bound to this submission", async () => {
     const { task, report, files, page, trial } = replayFixture();
     const original = structuredClone(report);
+    assert.match(creativeTaskGuidance(task).join("\n"), /Private replay uses 1040 and 390 CSS px.*Preserve all requested devices/u);
+    assert.doesNotMatch(creativeTaskGuidance(task, [], true).join("\n"), /Private replay uses/u);
     const rows = [trial(1040, "state"), trial(390, "pixels")];
     const play = async (root, entry, widths, bundle) => {
       assert.equal(root, "checkout");
@@ -366,7 +368,9 @@ export async function verifyContract() {
     const skip = (current, bound = report, paths = files) =>
       checkSubmittedBrowser(current, bound, paths, "checkout", digest, async () => { calls++; });
     for (const provider of ["selected", "unavailable"]) {
-      assert.deepEqual(await skip({ ...task, taskTools: [{ component: "browser-automation", provider }] }), {});
+      const external = { ...task, taskTools: [{ component: "browser-automation", provider }] };
+      assert.deepEqual(await skip(external), {});
+      assert.doesNotMatch(creativeTaskGuidance(external).join("\n"), /Private replay uses/u);
     }
     assert.deepEqual(await skip(task, { ...report, reportOnly: true }), {});
     assert.deepEqual(await skip(task, { ...report, checks: [report.checks[0], { ...report.checks[1], outcome: "failed" }] }), {});
@@ -392,6 +396,9 @@ export async function verifyContract() {
     let requested;
     await checkSubmittedBrowser(phone, report, files, "checkout", digest, async (_root, _entry, widths) => { requested = widths; });
     assert.deepEqual(requested, [390]);
+    assert.match(creativeTaskGuidance(phone).join("\n"), /Private replay uses 390 CSS px/u);
+    const desktop = { ...task, outcomeRef: "Build a desktop-only browser game with keyboard controls" };
+    assert.match(creativeTaskGuidance(desktop).join("\n"), /Private replay uses 1040 CSS px/u);
   });
 
   await assertContractCase("A generic click or ambient motion cannot prove the assigned interaction across views", async () => {

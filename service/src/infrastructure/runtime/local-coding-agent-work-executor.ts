@@ -71,6 +71,7 @@ import {
   resolveCodingAgentTurnWallClockMs,
   taskAttemptNotes,
   taskDesignGuidance,
+  usesOutputCheckoutGuidance,
   type CodingAgentTurnCompletion,
   type CodingAgentProfile,
 } from "./coding-agent-profile.js";
@@ -1496,6 +1497,7 @@ export class LocalCodingAgentWorkExecutor
   #conversationRules: { readonly session: PersistentCodingAgentSession; readonly attemptId: string;
     readonly engineering: ManagedWorkTaskContext["engineering"];
     readonly linkedTaskHandoff: NonNullable<ManagedWorkTaskContext["projectBaseline"]>["linkedTaskHandoff"];
+    readonly sourceKnowledge: NonNullable<ManagedWorkTaskContext["projectBaseline"]>["sourceKnowledge"];
     readonly repositoryDigest: string | undefined; readonly answerRules: boolean } | undefined;
 
   /** Report whether this execution observed reconnection, allowing the recovery layer to distinguish a rejected reconnect from a resumed turn. */
@@ -2132,7 +2134,12 @@ export class LocalCodingAgentWorkExecutor
     // ADR-417: the turn continues an ACP conversation when the Agent answers within the attempt or one is retained.
     const resumed = input.managerResponse !== undefined ||
       (this.#persistentSession?.sessionId ?? this.#sessionId) !== undefined;
+    // Compare freshly observed hints, including module digests. A partial or detached map is never a baseline.
+    const sourceKnowledge = effectiveTaskContext.projectBaseline?.sourceKnowledge;
+    const sourceHeld = sourceKnowledge !== undefined && isDeepStrictEqual(heldRules?.sourceKnowledge, sourceKnowledge);
+    const sourceReceipt = { complete: false };
     const promptInput: Parameters<CodingAgentProfile["buildTaskPrompt"]>[0] = {
+      ...(sourceKnowledge && { sourceBrief: { receipt: sourceReceipt } }),
       taskContext: effectiveTaskContext,
       resolvedContext,
       ...(input.managerResponse === undefined
@@ -2151,8 +2158,8 @@ export class LocalCodingAgentWorkExecutor
       isDeepStrictEqual(heldRules.linkedTaskHandoff, effectiveTaskContext.projectBaseline?.linkedTaskHandoff);
     // A settings edit can arrive between two answers in one attempt. Repeat the rules once on change.
     const answerRulesHeld = heldRules?.answerRules === true && isDeepStrictEqual(heldRules.engineering, effectiveTaskContext.engineering);
-    const heldAnswerPrompt = input.managerResponse === undefined || (!answerRulesHeld && !linkedHandoffHeld) ? undefined
-      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld, linkedHandoffHeld });
+    const heldAnswerPrompt = input.managerResponse === undefined || (!answerRulesHeld && !linkedHandoffHeld && !sourceHeld) ? undefined
+      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld, linkedHandoffHeld, sourceBrief: { held: sourceHeld } });
     // ADR-266/394: a retained conversation already holds the Task instructions, so a retry repeats only what changed since the
     // previous attempt's prompt. That attempt is the baseline only when its prompt reached the provider, which then showed activity.
     const deltaBaseline = providerConversation.attemptId !== assignment.attemptId && input.managerResponse === undefined &&
@@ -2175,7 +2182,9 @@ export class LocalCodingAgentWorkExecutor
       : retainedConversationTaskPrompt(generatedPrompt, retainedPriorPrompt, effectiveTaskContext, deltaBaseline!.prepared.task));
     const repositoryRules = nativeRepository === undefined ? [] : [
       ...(!repositoryWritable && lease.gitAttempt === undefined ? [] : [
-      "Repository roles: root is the bound project repository; taskWorkspace is your retained source checkout. Implement and commit only declared Task paths in taskWorkspace. For current work Tasks, submit source first; settlement or acceptance integrates it into root's target before closure. targetRef alone does not require an independent root merge. For an explicitly assigned native merge, use git -C with root as destination and taskWorkspace as source; identical branch names do not make them the same repository. Verify the target before claiming delivery. Never substitute another checkout, even when its name, remote or commit matches. Preserve existing work and actual conflicts. An explicit push uses root's configured remote and existing Git/gh credentials; report push separately.",
+        usesOutputCheckoutGuidance(effectiveTaskContext)
+          ? "Repository roles: root is the bound project repository. Work in the assigned taskWorkspace. Never substitute another checkout or treat access as publication authority."
+          : "Repository roles: root is the bound project repository; taskWorkspace is your retained source checkout. Implement and commit only declared Task paths in taskWorkspace. For current work Tasks, submit source first; settlement or acceptance integrates it into root's target before closure. targetRef alone does not require an independent root merge. For an explicitly assigned native merge, use git -C with root as destination and taskWorkspace as source; identical branch names do not make them the same repository. Verify the target before claiming delivery. Never substitute another checkout, even when its name, remote or commit matches. Preserve existing work and actual conflicts. An explicit push uses root's configured remote and existing Git/gh credentials; report push separately.",
       ]),
       ...(repositoryWritable ? [] : lease.gitAttempt === undefined
         ? ["This Task only reads: investigate the project directly in root, which is read-only here, and keep any notes in taskWorkspace. Do not edit, commit or push."]
@@ -2385,6 +2394,8 @@ export class LocalCodingAgentWorkExecutor
       this.#conversationRules = { session: persistentSession, attemptId: assignment.attemptId,
         // Reconnection observes an already-dispatched prompt. The new context may have changed meanwhile.
         linkedTaskHandoff: input.recovery === "reconnect" ? undefined : effectiveTaskContext.projectBaseline?.linkedTaskHandoff,
+        // The replacement prompt must also have the map. Never infer delivery from a reconnect or retry delta.
+        sourceKnowledge: input.recovery === undefined && retainedPriorPrompt === undefined && sourceReceipt.complete ? sourceKnowledge : undefined,
         repositoryDigest: recoveryRecord.prepared.repositoryDigest,
         engineering: effectiveTaskContext.engineering,
         answerRules: input.recovery !== "reconnect" && (input.managerResponse !== undefined || answerRulesHeld) };

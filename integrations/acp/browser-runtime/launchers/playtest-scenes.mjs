@@ -147,6 +147,70 @@ export function observeRenderer() {
     }
   }
 
+  // Match all imported position and index buffers in original GLB order.
+  async function modelFor(parts, models) {
+    const matching = models.filter(model => model.parts.length === parts.size && model.parts.every(part => parts.has(part.id)));
+    if (matching.length !== 1) return;
+    const [model] = matching;
+    const bytes = new Uint8Array(model.total);
+    let offset = 0;
+    for (const part of model.parts) {
+      const geometry = parts.get(part.id).geometry;
+      const positions = geometry?.attributes?.position?.array, indices = geometry?.index?.array;
+      if (!(positions instanceof Float32Array) || !(indices instanceof Uint8Array ||
+          indices instanceof Uint16Array || indices instanceof Uint32Array) ||
+          positions.byteLength !== part.positions || indices.byteLength !== part.indices) return;
+      for (const array of [positions, indices]) {
+        bytes.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offset);
+        offset += array.byteLength;
+      }
+    }
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("") !== model.hash) return;
+    return model;
+  }
+
+  // Some ponds expose no snapshot. Observe two real Swim actions, one on a
+  // visible skinned leader and one posing a detached rig for a batched school.
+  // Every drawn part must match the original model and share its geometry.
+  async function bindSchool(visible, models) {
+    if (models.length !== 2 || !models.every(m => m.rigged) || models[0].hash === models[1].hash) return;
+    const swimming = [...actions].filter(a => a.isRunning?.() && /^swim$/i.test(a.getClip?.()?.name));
+    if (swimming.length !== 2) return;
+    const used = new Set();
+    let leader, school;
+    for (const action of swimming) {
+      const root = action.getRoot?.(), meshes = [];
+      if (!root?.isGroup || root.isScene) return;
+      root.traverseVisible(node => { if (node.isMesh && meshes.length <= 128) meshes.push(node); });
+      const parts = new Map(meshes.map(node => [node.userData?.orchestraId, node]));
+      if (parts.size !== meshes.length || !meshes.every(node => {
+        const attrs = node.geometry?.attributes;
+        return node.isSkinnedMesh && node.skeleton?.bones?.length >= 2 && attrs?.position?.count >= 3 &&
+          attrs.skinIndex?.count === attrs.position.count && attrs.skinWeight?.count === attrs.position.count;
+      })) return;
+      const model = await modelFor(parts, models);
+      if (!model || used.has(model)) return;
+      used.add(model);
+      const body = model.parts.find(p => /^body$/i.test(p.id));
+      if (!body || !model.parts.some(p => /^(?:caudal|pectoral|dorsal|fin|tail)/i.test(p.id))) return;
+      if (visible.has(root)) {
+        if (leader || !meshes.every(node => visible.has(node))) return;
+        leader = root;
+      } else {
+        if (school || meshes.some(node => visible.has(node))) return;
+        const batches = [...visible].filter(n => n.isInstancedMesh);
+        const matches = meshes.map(m => batches.filter(b => b.geometry === m.geometry));
+        const count = matches[0]?.[0]?.count;
+        if (!Number.isInteger(count) || count < 2 || count >= 64 ||
+            !matches.every(list => list.length === 1 && list[0].count === count) ||
+            new Set(matches.flat()).size !== meshes.length) return;
+        school = { count, parts:matches.flat(), body:matches[meshes.indexOf(parts.get(body.id))][0] };
+      }
+    }
+    if (leader && school) return { leader, school };
+  }
+
   let residents, initialMeshes, emptyBatches, groups, instances;
   tools.pond = async (canvas, snapshot, mask) => {
     if (!draw || draw.renderer.domElement !== canvas) return;
@@ -162,6 +226,16 @@ export function observeRenderer() {
     scene.traverseVisible(node => {
       if ((node.isGroup || node.isMesh || node.isScene) && node !== scene) visible.add(node);
     });
+    if (snapshot.fromRenderer) {
+      const binding = await bindSchool(visible, snapshot.models);
+      if (!binding) return;
+      const { leader, school } = binding;
+      if (!residents) {
+        residents = [leader, ...Array(school.count).fill(school.body)];
+        instances = [null, ...Array.from({ length:school.count }, (_, index) => ({ group:school, index }))];
+      } else if (leader !== residents[0] || school.count !== residents.length - 1 ||
+          school.parts.some((part, i) => part !== instances[1]?.group.parts[i])) return;
+    }
     if (!residents && !snapshot.byInstance) {
       if (snapshot.food !== 0) return;
       const nameOf = f => snapshot.byClip ? f.clip : f.name;
@@ -214,7 +288,7 @@ export function observeRenderer() {
       mesh.getMatrixAt(index,local);
       return projectPoint(mesh.position.clone().setFromMatrixPosition(local).applyMatrix4(mesh.matrixWorld));
     };
-    const fish = residents.map((node,id) => ({ id, p: instances ? projectInstance(node,instances[id].index) : project(node) }));
+    const fish = residents.map((node,id) => ({ id, p: instances?.[id] ? projectInstance(node,instances[id].index) : project(node) }));
     // Ignore transient transparent ripples. Count only fresh, opaque meshes
     // whose actual projected location and visible pixels we can check.
     const pellets = [...visible].filter(node => !initialMeshes.has(node) && node.isMesh &&
@@ -230,10 +304,10 @@ export function observeRenderer() {
       food = Array.from({ length:batch.count }, (_,i) => projectInstance(batch,i));
       pellets.push(batch);
     } else {
-      if (pellets.length !== snapshot.food) return;
+      if (snapshot.fromRenderer ? pellets.length > 64 : pellets.length !== snapshot.food) return;
       food = pellets.map(project);
     }
-    if (Number.isInteger(mask) && instances) {
+    if (Number.isInteger(mask) && instances?.[mask]) {
       maskInstance(instances[mask], () => render.call(renderer, scene, camera));
     } else if (mask !== undefined) {
       const hidden = mask === "food" ? pellets : Number.isInteger(mask) ? [residents[mask]] : [];
@@ -282,24 +356,7 @@ export function observeRenderer() {
         !child.visible || child.children.length || !child.userData?.orchestraId)) return;
       const parts = new Map(children.map(child => [child.userData.orchestraId, child]));
       if (parts.size !== children.length) return;
-      const matching = models.filter(model => model.parts.length === parts.size && model.parts.every(part => parts.has(part.id)));
-      if (matching.length !== 1) return;
-      const [model] = matching;
-      const bytes = new Uint8Array(model.total);
-      let offset = 0;
-      for (const part of model.parts) {
-        const geometry = parts.get(part.id).geometry;
-        const positions = geometry?.attributes?.position?.array, indices = geometry?.index?.array;
-        if (!(positions instanceof Float32Array) || !(indices instanceof Uint8Array ||
-            indices instanceof Uint16Array || indices instanceof Uint32Array) ||
-            positions.byteLength !== part.positions || indices.byteLength !== part.indices) return;
-        for (const array of [positions, indices]) {
-          bytes.set(new Uint8Array(array.buffer, array.byteOffset, array.byteLength), offset);
-          offset += array.byteLength;
-        }
-      }
-      const digest = await crypto.subtle.digest("SHA-256", bytes);
-      if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("") !== model.hash) return;
+      if (!await modelFor(parts, models)) return;
       target = group;
     }
     selected[subject] = node;
@@ -363,24 +420,46 @@ async function aquarium(page, viewport, shot, compare, models, results) {
   const light = page.getByRole("switch", { name: /light/i }).or(page.getByRole("checkbox", { name: /light/i }))
     .or(page.getByRole("button", { name: /light/i }).and(page.locator("[aria-pressed]")));
   const canvas = page.locator("canvas:visible");
-  const tank = await namedTank.isVisible() ? namedTank : canvas;
+  // Layered tanks can combine a backdrop canvas, DOM fish and a model canvas.
+  // Use just one common image surface, never an arbitrary page-wide ancestor.
+  const layered = page.locator('[role="img"]:visible').filter({ has: fish }).filter({ has: turtle });
+  const tank = await namedTank.isVisible() ? namedTank : await canvas.count() > 1 ? layered : canvas;
   if (await tank.count() !== 1 || !await tank.isVisible()) return;
   const region = await tank.boundingBox();
   if (!region || !inside(center(region), viewport)) return;
   const bounds = async locator => await locator.isVisible() ? locator.boundingBox({ timeout: 500 }).catch(() => null) : null;
   const initial = await bounds(fish);
   await page.waitForTimeout(1350);
-  const at = await bounds(fish);
   const shell = await bounds(turtle);
-  const day = await shot();
-  // Hide sprites for a second capture. A moving empty element cannot stand in for a visible animal.
-  const hidden = await shot(".fish,[data-fish],[aria-label=fish i],.turtle,[data-turtle],[aria-label=turtle i]{visibility:hidden!important}");
-  const [swimmer, model, level] = await compare([day, hidden], [at ?? region, shell ?? region, region]);
-  if (initial && at) results[0] = verdict(inside(center(at), viewport) &&
-    distance(center(initial), center(at)) > 3 && swimmer.changed >= 12 && swimmer.detail >= 4);
-  if (shell && models.size) results[1] = verdict(inside(center(shell), viewport) &&
-    model.changed >= 24 && model.detail >= 5);
-  if (!at && !shell && await canvas.count() === 1 && await page.evaluate(() => window.__THREE_DEVTOOLS__?.ready === true)) {
+  // Freeze CSS and script animation across the masks. Hide each subject
+  // separately so an overlapping sprite cannot earn credit for its neighbour.
+  if (initial || shell) {
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 200));
+    const paused = await page.evaluateHandle(() => document.getAnimations().filter(a => {
+      if (a.playState !== "running") return false;
+      a.pause();
+      return true;
+    }));
+    try {
+      const at = await bounds(fish), day = await shot();
+      if (initial && at) {
+        const hidden = await shot(".fish,[data-fish],[aria-label=fish i]{visibility:hidden!important}");
+        const [swimmer] = await compare([day, hidden], [at]);
+        results[0] = verdict(inside(center(at), viewport) &&
+          distance(center(initial), center(at)) > 3 && swimmer.changed >= 12 && swimmer.detail >= 4);
+      }
+      if (shell && models.size) {
+        const hidden = await shot(".turtle,[data-turtle],[aria-label=turtle i]{visibility:hidden!important}");
+        const [model] = await compare([day, hidden], [shell]);
+        results[1] = verdict(inside(center(shell), viewport) && model.changed >= 24 && model.detail >= 5);
+      }
+    } finally {
+      await paused.evaluate(list => list.forEach(a => a.play()));
+      await paused.dispose();
+      await page.clock.resume();
+    }
+  }
+  if (!initial && !shell && await canvas.count() === 1 && await page.evaluate(() => window.__THREE_DEVTOOLS__?.ready === true)) {
     await canvasAnimals(page, canvas, shot, compare, results, models);
   }
   if (await light.count() !== 1 || !(await light.isVisible())) return;
@@ -390,7 +469,7 @@ async function aquarium(page, viewport, shot, compare, models, results) {
     ? (el.indeterminate ? null : String(el.checked)) : (el.getAttribute("aria-checked") ?? el.getAttribute("aria-pressed")));
   const first = await readLight();
   if (!["true","false"].includes(first)) return;
-  const levels = [level.mean];
+  const levels = [(await compare([await shot()], [region]))[0].mean];
   let switched = true;
   for (const target of [first === "true" ? "false" : "true", first]) {
     if (viewport.width === 390) await light.tap();
@@ -407,6 +486,17 @@ async function aquarium(page, viewport, shot, compare, models, results) {
 async function pondState({ mask, models }) {
   const p = typeof window.pondSnapshot === "function" && window.pondSnapshot();
   const point = pair => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite) ? pair : null;
+  const sample = async hints => {
+    const frame = await window.__THREE_DEVTOOLS__?.pond?.(document.querySelector("canvas"), hints, mask);
+    if (!Array.isArray(frame?.fish) || frame.fish.length < 3 || frame.fish.length > 64 ||
+        !frame.fish.every((f, i) => f?.id === i && point(f.p)) ||
+        !Array.isArray(frame.food) || frame.food.length > 64 || !frame.food.every(point) ||
+        !Array.isArray(frame.camera) || frame.camera.length !== 32 || !frame.camera.every(Number.isFinite)) return null;
+    if (!hints.fromRenderer && (frame.fish.length !== p.fish.length || frame.food.length !== hints.food)) return null;
+    return { fish: frame.fish.map(f => ({ id:f.id, p:point(f.p) })), food:frame.food.map(point), camera:frame.camera };
+  };
+  if (typeof window.pondSnapshot !== "function" && models.length === 2 && models.every(m => m.rigged))
+    return sample({ fromRenderer:true, models });
   if (!Array.isArray(p?.fish) || p.fish.length < 3 || p.fish.length > 64) return null;
   // Some ponds expose projected body centers and individual food positions.
   // Interpret a single named leader and a school only when their roles are
@@ -423,13 +513,7 @@ async function pondState({ mask, models }) {
   const byInstance = !named && !animated && p.fish.every(f => point(f?.position));
   const count = named || byInstance ? p.food : animated ? p.remaining : undefined;
   if (Number.isSafeInteger(count) && count >= 0 && count <= 64) {
-    const hints = { fish:p.fish, food:count, byClip:!named && animated, byInstance, models };
-    const frame = await window.__THREE_DEVTOOLS__?.pond?.(document.querySelector("canvas"), hints, mask);
-    if (!Array.isArray(frame?.fish) || frame.fish.length !== p.fish.length ||
-        !frame.fish.every((f, i) => f?.id === i && point(f.p)) ||
-        !Array.isArray(frame.food) || frame.food.length !== count || !frame.food.every(point) ||
-        !Array.isArray(frame.camera) || frame.camera.length !== 32 || !frame.camera.every(Number.isFinite)) return null;
-    return { fish: frame.fish.map(f => ({ id:f.id, p:point(f.p) })), food:frame.food.map(point), camera:frame.camera };
+    return sample({ fish:p.fish, food:count, byClip:!named && animated, byInstance, models });
   }
   if (!p.ready) return null;
   const fish = p.fish.map(f => ({ id: f.id, p: point(f.screen), mouth: point(f.mouth) }));

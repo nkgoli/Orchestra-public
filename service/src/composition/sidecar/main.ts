@@ -202,6 +202,7 @@ async function startReadySidecar() {
   const designRenderer = new PackagedChromiumDesignRenderer({ nodeExecutable: acpNodeExecutable,
     softwareRendering: () => workPressure.softwareRendering,
     allowPairedScreens: () => !workPressure.throttled,
+    allowPairedTrials: () => workPressure.canPairBrowserTrials,
     workerPath: join(acpRuntimeRoot, "browser-runtime", "launchers", "design-render.mjs"), stateRoot: join(resolvedDataRoot, "design-render"),
     grants: designViews, ready: verifyPackage });
   const ollamaStartupProbe = new OllamaLocalModelCatalog({ dataRoot: resolvedDataRoot, nodeExecutable: acpNodeExecutable });

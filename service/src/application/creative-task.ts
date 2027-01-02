@@ -216,6 +216,15 @@ const featureRepair: Record<(typeof BROWSER_FEATURES)[BrowserScenario][number], 
   "koi-approach": "Make the fish move toward the food. Compare their distance to it before and after feeding.",
 };
 
+/** Give owners the actual replay viewports up front, so the same interaction evidence can
+ * cover those views without another Task. External providers keep their own check protocol. */
+function replayWidths(task: ManagedWorkTaskContext, plan: NonNullable<ReturnType<typeof review>>): number[] {
+  const layout = plan.visuals.find(check => check.name === "visual-layout" && check.buildsProduct);
+  if (!layout || !plan.visuals.some(check => check.name === "visual-interaction") ||
+      task.taskTools?.some(tool => tool.component === "browser-automation" && tool.provider !== "builtin")) return [];
+  return layout.comparison === "widths" ? [1040, 390] : [/\b(?:phone|mobile)[ -]only\b/iu.test(assignmentText(task)) ? 390 : 1040];
+}
+
 /** Only the service may attest to a replay. Use the owner's check as a separate fallback on unsupported targets. */
 export type PlaySubmittedBrowser = (root: string, entry: string, widths: readonly number[],
   files: TaskWorkReport["files"], intent?: { scenario: BrowserScenario; taskId: string }) =>
@@ -225,15 +234,15 @@ export type PlaySubmittedBrowser = (root: string, entry: string, widths: readonl
 export async function checkSubmittedBrowser(task: ManagedWorkTaskContext, report: TaskWorkReport, files: readonly string[],
   root: string, digest: (value: string) => string, play?: PlaySubmittedBrowser):
   Promise<{ gap?: string; report?: TaskWorkReport; replaced?: string }> {
-  if (!play || report.reportOnly || task.taskTools?.some(tool => tool.component === "browser-automation" && tool.provider !== "builtin")) return {};
+  if (!play || report.reportOnly) return {};
   const plan = review(task, [], files);
-  const layout = plan?.visuals.find(check => check.name === "visual-layout" && check.buildsProduct);
-  if (!plan || !layout || !plan.visuals.some(check => check.name === "visual-interaction")) return {};
+  if (!plan) return {};
+  const widths = replayWidths(task, plan);
+  if (!widths.length) return {};
   const check = report.checks.find(row => row.name === "visual-interaction" && row.kind === "browser" && row.outcome === "passed");
   const pages = files.filter(path => /\.html?$/iu.test(path) && check?.files.includes(path));
   const entry = pages.length === 1 ? pages[0] : pages.find(path => /^(?:output\/)?index\.html?$/iu.test(path));
   if (!entry || !check || !report.checks.some(row => row.name === "visual-layout" && row.files.includes(entry))) return {};
-  const widths = layout.comparison === "widths" ? [1040, 390] : [/\b(?:phone|mobile)[ -]only\b/iu.test(plan.text) ? 390 : 1040];
   const submitted = new Set(files);
   const bundle = report.files.filter(file => submitted.has(file.path));
   const scenario = browserScenario(plan.text);
@@ -307,6 +316,7 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
       "For a native design, record the exact revision, screens and observations in each check’s details (Designs/<name> revision <number>, screen IDs, findings). " +
       "If you deliver a handoff file, cite it in checks[].files for every required planning check. Verify and cite each delivered mockup image in creative-art. Never commit output/.",
   ];
+  const widths = replayWidths(task, plan);
   const builtinKinds = plan.kinds.filter(kind => !task.taskTools?.some(entry =>
     entry.component === creationComponent(kind) && entry.provider !== "builtin"));
   return [
@@ -327,6 +337,9 @@ export function creativeTaskGuidance(task: ManagedWorkTaskContext, extra: readon
         (plan.output ? outputInstructions(plan.kinds) + " " : "Cite tested source or evidence in checks even for a commit. ") +
         "Repair failed checks on this Task. Report a blocker if a required check cannot run."),
     ...(plan.visuals.length && !helper ? [VISUAL_GUIDANCE] : []),
+    ...(!helper && widths.length ? [
+      "Private replay uses " + widths.join(" and ") + " CSS px. Prefer those widths for the assigned interaction checks when compatible with the brief. Record viewport, input and observed change on the final build. Preserve all requested devices and sizes.",
+    ] : []),
     ...(!helper && plan.visuals.some(check => check.buildsProduct) && !plan.output && task.executionContract?.git
       ? ["For a static Git delivery commit the actual entry page and runtime files in the repository. Test and cite those tracked paths. An ignored output/ preview alone cannot deliver a Git change."] : []),
     checkList([...plan.checks, ...plan.visuals]),

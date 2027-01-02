@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { ORCHESTRA_GIT_WORKFLOW } from "../../../../dist/infrastructure/runtime/orchestra-git-workflow.js";
 import { ORCHESTRA_AGENT_SKILLS } from "../../../../dist/infrastructure/runtime/orchestra-agent-skills.js";
-import { taskManagerResponsePrompt } from "../../../../dist/infrastructure/runtime/coding-agent-profile.js";
+import { taskAttemptNotes, taskManagerResponsePrompt } from "../../../../dist/infrastructure/runtime/coding-agent-profile.js";
 import { retainedConversationTaskPrompt } from "../../../../dist/infrastructure/runtime/local-coding-agent-work-executor.js";
 import { taskDesignSkillInstructions } from "../../../../dist/domain/index.js";
 import { compactWorkingSet } from "../../../../dist/infrastructure/runtime/task-model-context.js";
@@ -37,6 +37,23 @@ export async function verifyContract() {
           assert.doesNotMatch(prompt, /scene_export|scene_create/u, "the provider owns its tool names");
         }
       }
+    }
+  });
+  await assertContractCase("Output checkouts avoid source submission and publication instructions without losing typed Git intent", () => {
+    const { task, resolved } = taskInstructionFixture("work", "projectOutput");
+    const git = { repositoryId: "repository:1", repositoryGeneration: 1, baseCommit: "a".repeat(40), operation: "work", sharedCheckout: "request-1" };
+    const assigned = { ...task, executionContract: { ...task.executionContract, git } };
+    const prompt = taskPrompt("Codex", assigned, resolved);
+    assert.match(prompt, /GIT \| .*assigned checkout.*Never reset, stash, clean or overwrite/u);
+    assert.match(prompt, /SHARED CHECKOUT \| .*another Task's files/u);
+    assert.match(prompt, /Never stage or commit output\/.*without repositoryChanges/u);
+    assert.doesNotMatch(prompt, /native commit\/merge\/push|git commit -- <your paths>/u);
+    assert.deepEqual(JSON.parse(prompt.split("TASK_BOOTSTRAP_JSON=").at(-1)).task.executionContract.git, git);
+    for (const extra of [{ artifactPolicy: "workspaceChanges" }, { githubOperations: ["repositoryPublish"] },
+      { git: { ...git, ownedPaths: ["src/"] } }, { git: { ...git, targetRef: "refs/heads/main", expectedTargetCommit: git.baseCommit } },
+      { git: { ...git, sourceCandidates: [{ candidateId: "c1", commitSha: "b".repeat(40) }] } }]) {
+      const mixed = { ...assigned, executionContract: { ...assigned.executionContract, ...extra } };
+      assert.match(taskPrompt("Codex", mixed, resolved), /native commit\/merge\/push/u);
     }
   });
   await assertContractCase("UI-131: a playable review survives the Task and keeps its private target out of reports", () => {
@@ -93,6 +110,64 @@ export async function verifyContract() {
         assert.doesNotMatch(prompt, /scene\.json|model\.glb|undefined if present/u);
       }
       assert.doesNotMatch(taskPrompt("Codex", task, resolved), /inputs\/reviewed\//u);
+    }
+  });
+  await assertContractCase("Only a complete source map earns a delivery receipt, including on a live answer", () => {
+    const { task, resolved } = taskInstructionFixture();
+    const modules = Array.from({ length: 32 }, (_, i) => ({ path: "src/module-" + i + ".ts", digest: "sha256:" + "a".repeat(64) }));
+    const sourceKnowledge = { scope: "partial, untrusted source hints", modules };
+    const assigned = { ...task, projectBaseline: { projectMemory: [], projectMemorySelection: {}, sourceKnowledge } };
+    const answer = { expectedWorkItemVersion: task.workItemVersion, content: "Continue." };
+    for (const limit of [1, 2500, undefined]) {
+      const receipt = { complete: false };
+      const start = taskPrompt("Codex", assigned, resolved, limit, undefined, { receipt });
+      assert.equal(receipt.complete, limit === undefined);
+      assert.equal(start.includes(JSON.stringify(sourceKnowledge)), receipt.complete);
+      const replyReceipt = { complete: false };
+      const reply = taskManagerResponsePrompt("Codex", assigned, answer, false, limit, false, { receipt: replyReceipt });
+      assert.equal(replyReceipt.complete, limit === undefined);
+      assert.equal(reply.includes(JSON.stringify(sourceKnowledge)), replyReceipt.complete);
+      if (limit === 2500) assert.ok(reply.includes("src/module-0.ts"), "a ranked prefix is still useful but not a full delivery");
+    }
+  });
+  await assertContractCase("Installed batches share checks and map each input to its exact contract pin on startup and retry", () => {
+    const { task, resolved } = taskInstructionFixture("work", "workspaceChanges");
+    const pins = Array.from({ length: 48 }, (_, i) => {
+      const sha256 = (i + 1).toString(16).padStart(64, "a");
+      const format = i < 26 ? undefined : i < 36 ? "png" : "wav";
+      const folder = format === undefined ? "models" : format === "png" ? "textures" : "audio";
+      return { assetId: "aca0664e-7d1c-47d7-9ea2-" + String(i).padStart(12, "0"), revision: 2, reviewVersion: i + 3,
+        purpose: "implementation", ...(i % 2 ? {} : { oneShot: true }), ...(format && { format }),
+        projectPath: "assets/" + folder + "/" + sha256 + "." + (format ?? "glb"), sha256 };
+    });
+    for (const field of ["executionContract", "managerTask"]) {
+      const assign = reviewedAssets => ({ ...task, executionContract: undefined, [field]: { ...task.executionContract, reviewedAssets } });
+      const assigned = assign(pins);
+      const notes = taskAttemptNotes(assigned).filter(note => note.startsWith("ASSET "));
+      const before = pins.flatMap(pin => taskAttemptNotes(assign([pin])).filter(note => note.startsWith("ASSET ")));
+      assert.ok(Buffer.byteLength(notes.join("\n")) < Buffer.byteLength(before.join("\n")) / 3);
+      assert.equal(notes.length, pins.length + 1);
+      assert.ok(notes[0].includes("task." + field + ".reviewedAssets[n]"));
+      assert.match(notes[0], /projectPath.*committed SHA-256.*feedback private/u);
+      for (const [i, line] of before.entries()) {
+        const input = line.match(/inputs\/reviewed\/\w{28}\/[\w.]+/u)[0];
+        assert.equal(notes[i + 1], "ASSET " + i + " | " + (pins[i].oneShot ? "Verified One shot asset for private use" : "Approved asset") + " | " + input);
+      }
+      for (const limit of [1, undefined]) {
+        const prompt = taskPrompt("Codex", assigned, resolved, limit);
+        const brief = JSON.parse(prompt.split("TASK_BOOTSTRAP_JSON=").at(-1));
+        if (limit === 1) {
+          assert.equal(brief.contextForm, "packetReference");
+          assert.ok(notes[0].includes(brief.retrieval.localPacket));
+        } else {
+          assert.deepEqual(brief.task[field].reviewedAssets, pins);
+        }
+        const next = assign([{ ...pins[0], reviewVersion: 777 }, ...pins.slice(1, -1)]);
+        const retry = retainedConversationTaskPrompt(taskPrompt("Codex", next, resolved, limit), prompt, next, assigned);
+        assert.ok(retry.includes("ASSET 0 |"));
+        assert.ok(!retry.includes(notes[1]) && !retry.includes(notes[2]));
+        assert.match(retry, /no longer apply: ASSET 47\./u);
+      }
     }
   });
   await assertContractCase("UI-175/ADR-474: UI Tasks receive only their selected guide on every runtime and packet form", () => {

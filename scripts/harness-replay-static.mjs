@@ -25,12 +25,28 @@ function localPath(parent, value, allowed) {
 }
 
 /**
- * Recognize a passive root index that immediately opens another local page.
+ * Recognize an inert index redirect between the root and a local page.
  * This is a selection hint only. The destination still needs its own check
  * and digest in the same submission. Never navigate, fetch or run the markup.
  */
 export async function replayRedirect(entry, bytes) {
-  if (!/^(?:output\/)?index\.html?$/iu.test(entry) || bytes.length > maxSource) return;
+  if (!replayAsset(entry) || bytes.length > maxSource) return;
+  const alias = /^(output\/)?((?:[a-z0-9_-]+\/){0,8})index\.html?$/iu.exec(entry);
+  if (!alias || /(?:^|\/)(?:tests?|fixtures?|output|coverage|__snapshots__)\//iu.test(alias[2])) return;
+  const prefix = alias[1] ?? "";
+  const depth = alias[2].split("/").length - 1;
+  // Nested exports can point back to the delivery root. Match the exact
+  // number of parent segments as text. Never resolve a traversal or allow
+  // a sibling, another output namespace, a query or an encoded destination.
+  const destination = value => {
+    if (depth) {
+      const root = "../".repeat(depth);
+      if (value === root + "index.html" || value === root + "index.htm") return value.slice(root.length);
+      return;
+    }
+    const child = localPath("index.html", value, /\.html?$/iu);
+    if (child?.includes("/")) return child;
+  };
   let dom;
   try {
     const html = text(bytes);
@@ -42,19 +58,21 @@ export async function replayRedirect(entry, bytes) {
     if (directives.length !== 1 || directives[0].parentElement !== document.head ||
         directives[0].httpEquiv.toLowerCase() !== "refresh") return;
     const match = /^0\s*;\s*url\s*=\s*([a-z0-9_./-]+)$/iu.exec(directives[0].content.trim());
-    const path = match && localPath("index.html", match[1], /\.html?$/iu);
-    if (!path || !path.includes("/")) return;
+    const path = match && destination(match[1]);
+    if (!path) return;
     // A script, a second destination or another usable page is ambiguous.
     for (const node of document.querySelectorAll("*")) {
-      if (!node.matches("html,head,head > meta,head > title,head > style,body,body > a[href]") ||
+      if (node.matches('head > link[rel="icon"][href="data:,"]') && node.attributes.length === 2) continue;
+      if (!node.matches("html,head,head > meta,head > title,head > style,body,body > p,body > a[href],body > p > a[href]") ||
           [...node.attributes].some(attr => !/^(?:lang|dir|charset|name|content|http-equiv|type|href)$/u.test(attr.name))) return;
       if (node.matches("style") && !await passive("index.css", Buffer.from(node.textContent))) return;
     }
     const { body } = document;
     const link = body.querySelector("a");
-    if (body.children.length > 1 || body.textContent.trim() !== (link?.textContent.trim() ?? "") ||
-        (link && localPath("index.html", link.getAttribute("href"), /\.html?$/iu) !== path)) return;
-    return entry.slice(0, entry.lastIndexOf("/") + 1) + path;
+    if (body.children.length > 1 || body.querySelectorAll("a").length > 1 ||
+        body.textContent.trim() !== (link?.textContent.trim() ?? "") ||
+        (link && destination(link.getAttribute("href")) !== path)) return;
+    return prefix + path;
   } catch {
     // Failed parsing cannot make a competing page disappear.
     return;

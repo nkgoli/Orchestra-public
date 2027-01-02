@@ -64,6 +64,7 @@ export class WorkPressure {
   readonly #disk = new PressureLatch();
   readonly #gpu = new PressureLatch();
   #gpuKnown = false;
+  #trialHeadroomUntil = 0;
   #session: AbortController | undefined;
   #timer?: ReturnType<typeof setInterval>;
   #closed = false;
@@ -71,11 +72,18 @@ export class WorkPressure {
   /** Supply byte gauges, GPU utilization in percent and a best-effort event sink. */
   constructor(private readonly source: Source, private readonly limits: AdjustableLimitsPort,
     private readonly diagnostics?: OperationalDiagnosticsPort,
-    private readonly schedule = (tick: () => void, ms: number) => setInterval(tick, ms)) {}
+    private readonly schedule = (tick: () => void, ms: number) => setInterval(tick, ms),
+    private readonly now = () => performance.now()) {}
 
   /** Hold additional local heavy turns across resource classes while under pressure. */
   get throttled(): boolean {
     return this.#memory.active || this.#disk.active || this.#gpu.active;
+  }
+
+  /** Extra pages are optional. Require positive, current readings even while the
+   * normal scheduler tolerates a transient low sample or a missing sensor. */
+  get canPairBrowserTrials(): boolean {
+    return !this.throttled && this.#trialHeadroomUntil > this.now();
   }
 
   /** Unknown graphics capacity uses a conservative Chromium path, without
@@ -124,6 +132,7 @@ export class WorkPressure {
     this.#session.abort();
     this.#session = undefined;
     this.#gpuKnown = false;
+    this.#trialHeadroomUntil = 0;
     // Keep a known hold until rechecked, but never combine a transient sample
     // from one busy period with one from a different period.
     for (const latch of [this.#memory, this.#disk, this.#gpu]) latch.update(false, false);
@@ -141,11 +150,18 @@ export class WorkPressure {
     ]);
     if (signal.aborted) return;
     const before = this.#flags();
-    freeSpace(this.#memory, ram, limitAmount(this.limits, "hostMemoryReserveMiB"));
-    freeSpace(this.#disk, disk, limitAmount(this.limits, "hostDiskReserveMiB"));
+    const memoryReserve = limitAmount(this.limits, "hostMemoryReserveMiB");
+    const diskReserve = limitAmount(this.limits, "hostDiskReserveMiB");
+    freeSpace(this.#memory, ram, memoryReserve);
+    freeSpace(this.#disk, disk, diskReserve);
     const threshold = this.limits.value("hostGpuBusyPercent");
     const load = valid(gpu) && gpu <= 100 ? gpu : undefined;
     this.#gpuKnown = load !== undefined;
+    // Match the existing release margins. Expire an old positive reading if a
+    // later sample hangs or its callback is delayed past two polling intervals.
+    this.#trialHeadroomUntil = valid(ram) && ram >= memoryReserve * 1.25 &&
+        valid(disk) && disk >= diskReserve * 1.25 && load !== undefined && load <= threshold - 10
+      ? this.now() + 2 * limitAmount(this.limits, "hostSampleSeconds") : 0;
     this.#gpu.update(load !== undefined && load >= threshold, load === undefined || load <= threshold - 10);
 
     const flags = this.#flags();

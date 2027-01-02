@@ -235,8 +235,21 @@ export async function verifyContract() {
           const planOp = tools.find(tool => tool.name === "plan_edit").inputSchema.properties.ops.items.properties;
           const notes = tools.find(tool => tool.name === "submit_stage").inputSchema.properties.criteria.items.properties.note;
           const assignment = delegation.inputSchema.properties.assignments.items;
+          assert.match(assignment.properties.action.description, /verifyPreview only for a READY Preview generation.*evidenceOnly.*exact Task dependency.*independent verification/u);
+          const criteria = assignment.properties.acceptanceCriteria;
+          assert.equal(criteria.anyOf.length, 2);
+          const [bullets, stage] = criteria.anyOf;
+          assert.equal(stage.const, "stage.doneWhen");
+          assert.equal(bullets.minItems, 1);
+          assert.equal(bullets.maxItems, 64);
+          assert.equal(bullets.items.maxLength, 300);
+          assert.match(criteria.description, /300 characters.*submitPlanning/u);
+          const rows = tools.find(tool => tool.name === "design_write").inputSchema.properties.htmlParts.items.properties.rows;
+          assert.equal(rows.maxItems, 128);
+          assert.equal(rows.items.maxItems, 8);
+          assert.equal(rows.items.items.anyOf[0].maxLength, 256);
           for (const [field, limit] of [[planOp.guardrails, 160], [planOp.text, 280], [notes, 280],
-            [assignment.properties.acceptanceCriteria, 300], [assignment.properties.evidenceRequirements, 300]]) {
+            [assignment.properties.evidenceRequirements, 300]]) {
             assert.equal(field.items?.maxLength ?? field.maxLength, limit);
             assert.ok(field.description.includes(limit + " characters"), field.description);
           }

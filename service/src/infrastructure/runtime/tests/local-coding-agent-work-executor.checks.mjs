@@ -2688,16 +2688,19 @@ export async function verifyContract() {
     const store = new LocalTaskRuntimeRecoveryStore(join(root, "task-recovery"), "welcome");
     const turns = [], pools = [], executors = [];
     let opens = 0;
+    let sourceMap = { scope: "partial, untrusted source hints",
+      modules: [{ path: "rules.ts", digest: "sha256:" + "a".repeat(64) }] };
     const create = () => {
       const workspace = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "attempts"), recoveryStore: store, now });
+      workspace.sourceKnowledge = async () => structuredClone(sourceMap);
       // The project repository the Task reads, so the repository rules are part of the prompt.
       workspace.nativeRepository = async () => ({ root: join(root, "repository"), targetRef: "refs/heads/main" });
       pools.push(workspace);
       const executor = new LocalCodingAgentWorkExecutor({
         // The real Task and answer prompts.
-        profile: { ...repairProfile(), buildTaskPrompt: ({ taskContext, resolvedContext, managerResponse, answerRulesHeld, linkedHandoffHeld }) =>
-          managerResponse === undefined ? taskPrompt("OpenCode", taskContext, resolvedContext)
-            : taskManagerResponsePrompt("OpenCode", taskContext, managerResponse, answerRulesHeld, undefined, linkedHandoffHeld) },
+        profile: { ...repairProfile(), buildTaskPrompt: ({ taskContext, resolvedContext, managerResponse, answerRulesHeld, linkedHandoffHeld, sourceBrief }) =>
+          managerResponse === undefined ? taskPrompt("OpenCode", taskContext, resolvedContext, undefined, undefined, sourceBrief)
+            : taskManagerResponsePrompt("OpenCode", taskContext, managerResponse, answerRulesHeld, undefined, linkedHandoffHeld, sourceBrief) },
         agentId: "eli", lineageId: "lineage:eli", executorId: "executor:codex:eli",
         workspace, parentEnvironment: {}, now,
         agentBridgeEndpoint: () => "http://127.0.0.1:49152",
@@ -2723,7 +2726,7 @@ export async function verifyContract() {
     const handoff = { items: [{ workItemId: "task:prior", version: 2, state: "CLOSED",
       latestSubmission: { id: "submission:prior", summary: "Verified the retained keyboard fix." } }],
       omittedTasks: 0, detailsTool: "get_related_work" };
-    context.projectBaseline = { linkedTaskHandoff: handoff };
+    context.projectBaseline = { linkedTaskHandoff: handoff, projectMemorySelection: {}, projectMemory: [] };
     const reply = n => ({ sourceMessageId: `message:answer:${n}`, clientRef: `answer:${n}`,
       content: `Answer ${n}: keep the current approach.`, expectedWorkItemVersion: context.workItemVersion });
     const repositoryRules = /This Task only reads|Repository roles:/u;
@@ -2737,6 +2740,10 @@ export async function verifyContract() {
       assert.equal((await executor.execute({ ...run, managerResponse: reply(1) })).disposition, "question");
       const first = turns[1];
       assert.match(first.prompt, /"linkedTaskHandoff":\{"unchanged":true\}/u);
+      assert.ok(turns[0].prompt.includes(JSON.stringify(sourceMap)));
+      assert.ok(first.prompt.includes('"sourceKnowledge":{"unchanged":true}'));
+      assert.ok(!first.prompt.includes("rules.ts"));
+      assert.ok(first.freshPrompt.includes(JSON.stringify(sourceMap)));
       assert.doesNotMatch(first.prompt, /Verified the retained keyboard fix/u);
       assert.match(first.freshPrompt, /Verified the retained keyboard fix/u);
       assert.match(first.prompt, /attention delivery, not a new assignment/u);
@@ -2753,9 +2760,11 @@ export async function verifyContract() {
         reportedFiles: [{ path: "rules.txt", digest: "sha256:" + createHash("sha256").update("original").digest("hex") }],
         reportedChecks: [{ name: "rules", outcome: "passed", fileInputs: { 0: "unconfirmed" } }],
         latestSubmission: { id: "submission:updated", summary: "Verified the updated keyboard fix." } }] };
-      run.taskContext = { ...context, projectBaseline: { linkedTaskHandoff: updatedHandoff } };
+      sourceMap.modules[0].digest = "sha256:" + "b".repeat(64);
+      run.taskContext = { ...context, projectBaseline: { ...context.projectBaseline, linkedTaskHandoff: updatedHandoff } };
       assert.equal((await executor.execute({ ...run, managerResponse: reply(2) })).disposition, "question");
       const second = turns[2];
+      assert.ok(second.prompt.includes(JSON.stringify(sourceMap)), "a changed digest replaces the source map");
       assert.match(second.prompt, /Verified the updated keyboard fix/u);
       assert.match(second.prompt, /"ownerFileChecks":\[\{"name":"rules","status":"matched"/u);
       assert.match(second.prompt, /This handoff replaces the previous one/u);
@@ -2774,7 +2783,9 @@ export async function verifyContract() {
       run.taskContext = { ...run.taskContext, engineering: { enabled: false, autoFormat: true, observability: true,
         documentation: true, regressionTests: true, selfReview: true } };
       await writeFile(inputPath, "edited");
+      sourceMap = undefined;
       assert.equal((await executor.execute({ ...run, managerResponse: reply(3) })).disposition, "question");
+      assert.ok(turns[3].prompt.includes('"sourceKnowledge":null'), "failed observation explicitly retires the map");
       assert.match(turns[3].prompt, /"status":"changed","changed":\["rules.txt"\]/u);
       assert.match(turns[3].prompt, /engineering guidance is off/u);
       assert.doesNotMatch(turns[3].prompt, /ANSWER RULES \| Unchanged/u);

@@ -434,6 +434,7 @@ export async function verifyContract() {
     mode = "oneShot";
     const receipt = await f.call("submit_stage", opening, "open");
     assert.equal(receipt.oneShotHandoff, true);
+    assert.deepEqual(receipt.handoffCriteria, ["The game opens"]);
     mode = "guided";
     assert.deepEqual(await f.call("submit_stage", opening, "open"), receipt, "the earlier receipt survives a mode change");
     const work = { ...roundOf(fixtures, "build", "private", { kind: "implementation", artifactPolicy: "projectOutput" }),
@@ -447,7 +448,33 @@ export async function verifyContract() {
     const review = await held.call("submit_stage", opening);
     assert.equal(review.action, "stageSubmitted");
     assert.equal(review.oneShotHandoff, undefined);
+    assert.equal(review.handoffCriteria, undefined);
     assert.equal((await held.projectJira()).items.length, 0);
+  });
+
+  await assertContractCase("An opening batch honors dependencies saved in the plan even without explicit request edges", async () => {
+    const f = fixture({ readPhaseMode: async () => "oneShot", afterStageSubmission: async (_project, plan, stageId) =>
+      (await f.plans.decideStage(human, { expectedVersion: plan.version, stageId, approvalId: plan.review.approvalId,
+        decision: "approve", byDefault: { minutes: 0, oneShot: true }, idempotencyKey: "open" })).state });
+    const ops = [{ op: "setGoal", goal: "Build an offline exhibit" },
+      { op: "addStage", id: "build", title: "Exhibit", doneWhen: ["All parts open"] },
+      { op: "addTask", stageId: "build", id: "intro", title: "Introduction" },
+      { op: "addTask", stageId: "build", id: "guide", title: "Visitor guide", after: ["intro"] },
+      { op: "addTask", stageId: "build", id: "credits", title: "Credits" }];
+    await f.call("plan_edit", { expectedVersion: 0, ops });
+    const receipt = await f.call("submit_stage", { expectedVersion: 1, ...fixtures.stageSubmission(), handoffStageId: "build" });
+    assert.equal(receipt.oneShotHandoff, true);
+    assert.equal(receipt.handoffCriteria, undefined);
+    const request = (...ids) => ({ ...roundOf(fixtures, "build", "exhibit"), openingPlanVersion: receipt.plan.version,
+      assignments: ids.map(id => roundOf(fixtures, "build", id ?? "unnamed", { planTaskId: id, kind: "implementation",
+        artifactPolicy: "projectOutput" }).assignments[0]) });
+    for (const batch of [request("intro", "guide"), request("guide"), request("intro", undefined)]) {
+      assert.equal((await f.call("delegate_work", batch)).code, "MANAGER_TOOL_PLAN_TASK_INVALID");
+      assert.equal((await f.projectJira()).items.length, 0);
+    }
+    const result = await f.call("delegate_work", request("intro", "credits"));
+    assert.equal(result.status, "committed", JSON.stringify(result));
+    assert.equal(result.taskIds.length, 2);
   });
 
   await assertContractCase("PM-104: One shot keeps an interactive private preview available without a phase stop", async () => {

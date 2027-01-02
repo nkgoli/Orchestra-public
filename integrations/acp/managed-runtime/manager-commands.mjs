@@ -129,15 +129,32 @@ async function writeAndInspect(input, options, send, signal) {
   }
 }
 
+/** A combined opening can send a batch only when every outcome stands alone.
+ * The service still applies roster, access, plan and scheduling checks to the entire request. */
+function privateOpening(assignments) {
+  if (!Array.isArray(assignments) || !assignments.length || assignments.length > 16) return false;
+  const refs = new Set();
+  for (const item of assignments) {
+    if (item?.kind !== "implementation" || item.artifactPolicy !== "projectOutput" || item.reviewedAssets ||
+        item.publishToProject || item.historyPolicy === "rewrite" || (item.action ?? "work") !== "work") return false;
+    if (item.acceptanceCriteria === "stage.doneWhen" && (assignments.length !== 1 || item.planTaskId)) return false;
+    if (assignments.length > 1) {
+      const ref = typeof item.ref === "string" && item.ref.trim();
+      if (!ref || refs.has(ref) || item.dependsOn?.length || item.taskDependencyWorkItemIds?.length) return false;
+      refs.add(ref);
+    }
+  }
+  return true;
+}
+
 /** Send two independently journaled Manager decisions within one tool deadline.
  * Only the service can confirm advancement. Never speculate on a lost receipt. */
 async function submitThenDelegate(input, options, send, signal) {
   const { submitPlanning: planning, ...work } = input;
-  const assignment = work.assignments?.[0];
+  const inherit = work.assignments?.[0]?.acceptanceCriteria === "stage.doneWhen";
   const requestId = options.requestId ?? work.requestId ?? randomUUID();
   if (!work.stageId || work.stageId === "phase-0" || work.replaces || work.fixes ||
-      work.assignments?.length !== 1 || assignment?.kind !== "implementation" || assignment.artifactPolicy !== "projectOutput" ||
-      assignment.reviewedAssets || assignment.publishToProject || assignment.historyPolicy === "rewrite" || (assignment.action ?? "work") !== "work" ||
+      !privateOpening(work.assignments) ||
       !planning?.criteria?.length || planning.criteria.some(item => item.met !== true) || !planning.artifacts?.length) {
     return { isError: false, content: [{ type: "text", text: JSON.stringify({ status: "rejected", requestId,
       code: "MANAGER_TOOL_HANDOFF_INVALID", instruction: "No command submitted. Use separate calls for other work or incomplete planning." }) }] };
@@ -148,16 +165,23 @@ async function submitThenDelegate(input, options, send, signal) {
   }, { ...options, requestId: planningId, callId: randomUUID() });
   const receipt = JSON.parse(first.content[0].text);
   const plan = receipt.plan;
-  if (first.isError || receipt.status !== "recorded" || receipt.action !== "stageApproved" || receipt.oneShotHandoff !== true ||
+  const inherited = receipt.handoffCriteria;
+  // The saved, automatically advanced revision is the only source of whole-stage criteria.
+  const missingCriteria = inherit && (!Array.isArray(inherited) || !inherited.length || inherited.length > 8 ||
+    inherited.some(line => typeof line !== "string" || !line.trim() || line.length > 80));
+  if (missingCriteria || first.isError || receipt.status !== "recorded" || receipt.action !== "stageApproved" || receipt.oneShotHandoff !== true ||
       plan?.accepted !== true || plan.version !== planning.expectedVersion + 2 ||
       !Array.isArray(plan.activeStageIds) || !plan.activeStageIds.includes(work.stageId) ||
       !Array.isArray(plan.waitingOnYou) || plan.waitingOnYou.length || signal.aborted) {
     return { isError: first.isError, content: [{ type: "text", text: JSON.stringify({
       ...receipt, delegation: "notDispatched", delegationRequestId: requestId,
-      delegationInstruction: "No Task sent. Check the planning receipt with requestId before proceeding. Reuse delegationRequestId only for an identical combined retry.",
+      delegationInstruction: missingCriteria && receipt.oneShotHandoff === true
+        ? "No Task sent. Check the active phase and delegate with explicit acceptance criteria."
+        : "No Task sent. Check the planning receipt with requestId before proceeding. Reuse delegationRequestId only for an identical combined retry.",
     }) }] };
   }
-  const second = await send("delegate_work", { ...work, openingPlanVersion: plan.version }, { ...options, requestId });
+  const assignments = inherit ? [{ ...work.assignments[0], acceptanceCriteria: inherited }] : work.assignments;
+  const second = await send("delegate_work", { ...work, assignments, openingPlanVersion: plan.version }, { ...options, requestId });
   return { isError: second.isError, content: [{ type: "text", text: JSON.stringify({
     ...JSON.parse(second.content[0].text), planningReceipt: { requestId: planningId, action: receipt.action, version: plan.version },
   }) }] };
@@ -266,13 +290,13 @@ export function registerManagerCommandTools(server, options = {}) {
         designSkill: designSkillSchema.optional().describe("For UI work choose interface-design for a product workflow, frontend-design for a branded or public page, or impeccable to improve an existing interface. Omit for other work."),
         helperProfileIds: z.array(id).min(1).max(3).optional().describe("Only when the human explicitly requests other helpers for this Task, list their distinct configured subagent profile IDs. Omit for native subagents, additional instances of the owner's profile and configured specialists. This does not assign Tasks or change the owner."),
         artifactPolicy: z.enum(["evidenceOnly", "workspaceChanges", "projectOutput"]).describe("Required result: findings, source changes, or managed Output. Use projectOutput for standalone 3D scenes or videos. Choose a local owner for built-in creation tools. evidenceOnly work reads the project in place, read-only, without its own checkout. Repository work always uses the project's selected checkout; this policy does not select a repository or expand the assigned scope."),
-        acceptanceCriteria: z.array(bullet).min(1).max(64).describe("Done when: concise bullet points, each one checkable outcome of at most 300 characters."), evidenceRequirements: z.array(bullet).min(1).max(64).describe("Checks the subagent must show, as bullets of at most 300 characters each. Ask for targeted checks on what the Task changes; in a request with several Tasks, ask for the full test suite only in the Task that finishes or combines the work. For a page, app or game, ask for browser checks of each flow with a screenshot. For review, have the builder verify a self-contained static game and cite its submitted index.html (Output for projectOutput, committed entry for repository changes), or leave the authorized private project Preview playable and confirm it opens. Use publishPreview for an existing build only. Have media owners open the exported video or images and return exact file paths."),
+        acceptanceCriteria: z.union([z.array(bullet).min(1).max(64), z.literal("stage.doneWhen")]).describe("One checkable outcome per bullet, at most 300 characters. With submitPlanning only, one owner taking the entire next phase without planned tasks can use 'stage.doneWhen' for its complete nonempty criteria."), evidenceRequirements: z.array(bullet).min(1).max(64).describe("Checks the subagent must show, as bullets of at most 300 characters each. Ask for targeted checks on what the Task changes; in a request with several Tasks, ask for the full test suite only in the Task that finishes or combines the work. For a page, app or game, ask for browser checks of each flow with a screenshot. For review, have the builder verify a self-contained static game and cite its submitted index.html (Output for projectOutput, committed entry for repository changes), or leave the authorized private project Preview playable and confirm it opens. Use publishPreview for an existing build only. Have media owners open the exported video or images and return exact file paths."),
         paths: z.array(z.string().min(1).max(512)).min(1).max(64).optional().describe("Repository-relative files or folders this Task may change, for example src/api/. Required for Tasks that change files and can run at the same time; their paths must not overlap. Tasks ordered by dependsOn may share paths."),
         historyPolicy: z.enum(["preserve", "rewrite"]).optional().describe("Git history policy for bounded local writable, nonpublishing work. Omit to preserve ancestry. rewrite requires publishToProject:false and an explicit history-repair scope; preserve old refs and published history. Issue one standalone recovery Task and first stop other writers of the same retained checkout; unrelated work may continue. This names only the policy, not repository or commit coordinates."),
         dependsOn: z.array(id).max(64).optional().describe("Assignment refs from this call whose results this Task needs. Writers in one call share a checkout."),
         taskDependencyWorkItemIds: z.array(id).max(32).optional().describe("Exact workItemIds of existing Tasks in this project whose results this assignment needs. The subagent receives their recorded handoff. Use dependsOn for assignments in this call. Across both lists, at most 32 dependencies."),
         attachmentIds: z.array(id).max(64).optional().describe("Attachment IDs of files in the messages this turn carries. Cite any file the human gave the project as Artifacts/input:<id> in instructions instead."),
-        action: z.enum(["work", "publishPreview", "verifyPreview"]).optional(),
+        action: z.enum(["work", "publishPreview", "verifyPreview"]).optional().describe("Use verifyPreview only for a READY Preview generation. For missing checks on submitted files, use work with evidenceOnly and the exact Task dependency. Reuse current evidence where sufficient. An inconclusive replay alone proves neither success nor failure. Preserve required independent verification."),
         completion: z.enum(["ownerSubmission", "managerReview"]).optional().describe("Use managerReview when the user or accepted plan requires a review decision; ordinary owner submissions settle automatically."),
         planTaskId: planId.optional().describe("The planned task of stageId that this Task files."),
         publishToProject: z.boolean().optional().describe("Finished results already merge into the project branch automatically. Omit for ordinary workspace changes and browser/test evidence. Set only when the Task explicitly requires delivery of exact source history into the project branch; Orchestra supplies the repository and commit fence. Submit the valid source first; settlement or acceptance integrates it before closure. This flag does not require the subagent to merge independently or authorize a push."),
@@ -299,7 +323,8 @@ export function registerManagerCommandTools(server, options = {}) {
       htmlParts: z.array(z.object({
         id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/u), html: z.string().min(1).max(98_304),
         values: z.array(z.string().min(1).max(256)).min(1).max(128).optional(),
-      }).strict()).min(1).max(20).optional().describe("Use {{part:id}} in sharedHtml or screen html. Reuse markup or repeat it with one {{value}} per plain value in order, e.g. <g transform='{{value}}'>...</g> and ['translate(5 8)','translate(20 9)']. No nesting."),
+        rows: z.array(z.array(z.union([z.string().min(1).max(256), z.number()])).min(1).max(8)).min(1).max(128).optional(),
+      }).strict()).min(1).max(20).optional().describe("Insert {{part:id}} in sharedHtml or screen html. Repeat one {{value}} with values, or fill numbered slots {{0}}, {{1}}, ... per row in rows. Use plain text, SVG paths, colors or numbers. No nesting."),
       sharedHtml: z.string().min(1).max(98_304).optional().describe("For HTML screens sharing a scene, send its markup once here. Place {{shared}} once in each of at least two screens' html. Style states with classes. Each expanded screen is saved independently. The usual markup and size limits apply."),
     } },
     // ADR-389: one screen against the revision read, so writers of different screens never refuse each other.
@@ -363,7 +388,7 @@ export function registerManagerCommandTools(server, options = {}) {
   };
   const { expectedVersion, summary, criteria, artifacts } = schema.submit_stage.inputSchema;
   schema.delegate_work.inputSchema.submitPlanning = z.object({ expectedVersion, summary, criteria, artifacts: artifacts.unwrap() })
-    .strict().optional().describe("One shot only. For one private projectOutput implementation, include verified Phase 0 evidence here instead of calling submit_stage separately. stageId targets the next phase. Wait for saved planning artifacts first.");
+    .strict().optional().describe("One shot only. For a private projectOutput implementation or independent private implementations in the same phase without dependencies, include verified Phase 0 evidence here instead of calling submit_stage separately. stageId targets the next phase. Wait for saved planning artifacts first.");
   schema.forward_to_project = {
     description: "Forward a human message received in this turn to the project's coordinator for planning or changes. Omit messageId for this turn's original human input; name messageId only for another human message delivered through steering into this same turn. Older unrelated messages are refused. The original human message, attachments and design focus remain authoritative; supply summary only to clarify what should happen. Returns queued after durable admission, without waiting for project execution. Each human input is forwarded once. Tell the human it is queued; claim a change completed only when the project reports its result. Reuse requestId only for the identical uncertain call.",
     inputSchema: { summary: text.optional().describe("Optional concise interpretation of the current human request; it grants no additional authority."),

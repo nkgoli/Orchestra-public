@@ -18,14 +18,14 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 const questions = JSON.stringify([["2 + 3", 5], ["10 − 4", 6], ["4 × 3", 12]]);
 
 // The broken version praises every answer and always reports the first run's expected score.
-function quiz(broken, api = false, invalidCorrection = false) {
+function quiz(broken, api = false, invalidCorrection = false, worked = false) {
   return page + `<main></main><script type="module">
     const root = document.querySelector("main");
     const prompts = ${api ? "await fetch('/api/questions').then(r => r.json()).catch(() => null)" : questions};
     let points = 0;
     function show(index) {
       if(index === 3) {
-        root.innerHTML = '<p>3 of 3 complete</p><h2>Your score</h2><p>' + (${broken} ? 2 : points) + ' / 3</p><button>Retry</button>';
+        root.innerHTML = '<p>3 of 3 ${worked ? "answered" : "complete"}</p><h2>Your score</h2><p>' + (${broken} ? 2 : points) + ' / 3</p><button>Retry</button>';
         root.querySelector("button").onclick = () => { if(gesture){ points = 0; show(0); } };
         return;
       }
@@ -39,7 +39,8 @@ function quiz(broken, api = false, invalidCorrection = false) {
         const correct = Number(choice.textContent) === answer;
         if(correct) points++;
         root.querySelector("[role=status]").textContent = correct || ${broken} ? "Correct!" :
-          "The answer is " + (answer + ${invalidCorrection ? 1 : 0}) + ".";
+          "The correct answer is " + (answer + ${invalidCorrection && !worked ? 1 : 0}) + "." +
+          (${worked} ? " " + expression + " = " + (answer + ${invalidCorrection ? 1 : 0}) + "." : "");
         for(const other of choices) other.disabled = true;
         next.disabled = false;
       };
@@ -142,12 +143,34 @@ export async function verifyFlows(browser) {
       }
     }
   }
+  for (const invalid of [false, true]) {
+    const rows = await playtest(browser, { entry: "index.html", widths, scenario: "quiz",
+      files: [["index.html", Buffer.from(quiz(false, false, invalid, true)).toString("base64")]] });
+    for (const row of rows) {
+      assert.equal(row.status, invalid ? "unconfirmed" : "state");
+      assert.equal(row.features[0].status, invalid ? "failed" : "passed");
+    }
+  }
   // A plausible but arithmetically false correction cannot pass the interaction.
   const incorrect = await playtest(browser, { entry: "index.html", widths, scenario: "quiz",
     files: [["index.html", Buffer.from(quiz(false, false, true)).toString("base64")]] });
   for (const row of incorrect) {
     assert.equal(row.status, "unconfirmed");
     assert.equal(row.features[0].status, "failed");
+  }
+  // Badges in the results card are not collectibles. A lying victory
+  // state with an actual treat left on the board must still fail.
+  for (const leftover of [false, true]) {
+    const badge = '<svg aria-hidden="true" class="icon bone-icon" width="16" height="16"><circle r="6" cx="8" cy="8"/></svg>';
+    const fixture = dog(false).replace("<h2>Walk complete!", badge.repeat(3) + "<h2>Walk complete!")
+      .replace("treat.hidden = true;", leftover ? "treat.hidden = collected < 2;" : "treat.hidden = true;");
+    const rows = await playtest(browser, { entry: "index.html", widths, scenario: "dog",
+      files: [["index.html", Buffer.from(fixture).toString("base64")]] });
+    for (const row of rows) {
+      assert.deepEqual(row.features.map(f => f.status), leftover ?
+        ["passed", "failed", "inconclusive"] : ["passed", "passed", "passed"]);
+      assert.equal(row.status, leftover ? "unconfirmed" : "state");
+    }
   }
   const svg = await playtest(browser, { entry: "index.html", widths, scenario: "dog",
     files: [["index.html", Buffer.from(svgCollection()).toString("base64")]] });

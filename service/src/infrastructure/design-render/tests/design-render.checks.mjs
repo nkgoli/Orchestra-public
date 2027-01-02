@@ -8,6 +8,7 @@ import { EventEmitter } from "node:events";
 import { request as httpRequest } from "node:http";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 import { DesignViewServer, FileProjectDesignImageStore, PackagedChromiumDesignRenderer } from "../../../../dist/infrastructure/index.js";
@@ -16,6 +17,7 @@ import { parseProjectDesignDocument } from "../../../../dist/domain/index.js";
 import { FakeDesignViewGrants, FakeProjectDesignFactory, FakeProjectDesignImageStore, fakeDesignScreenPng } from "../../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../../testkit/scenarios/contract-case.mjs";
 import { renderingOptions } from "../../../../../integrations/acp/browser-runtime/launchers/design-render.mjs";
+import { playtest } from "../../../../../integrations/acp/browser-runtime/launchers/playtest.mjs";
 
 const POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; "
   + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -268,6 +270,62 @@ export async function verifyContract() {
   }
   const shots = [{ screenId: "title", width: 1280 }, { screenId: "hud", width: 1280 }, { screenId: "menu", width: 390 }];
   const base64 = (bytes) => Buffer.from(bytes).toString("base64");
+
+  await assertContractCase("paired workers drain failed siblings and decline heavy or untrusted bundles", async () => {
+    const entry = "index.html";
+    const files = [[entry, base64("<button>Join</button>")]];
+    const request = { files, entry, widths: [390, 1040], pairedTrials: true };
+    // Exercise worker scheduling without launching a browser. A failed setup
+    // never retries the gesture or returns partial rows from the other width.
+    for (const [overrides, count] of [
+      [{}, 2], [{ scenario: "quiz" }, 2], [{ scenario: "dog" }, 2],
+      [{ scenario: "aquarium" }, 1], [{ scenario: "koi" }, 1],
+      [{ widths: [390] }, 1], [{ widths: [390, 390] }, 1], [{ pairedTrials: "true" }, 1],
+      [{ files: [[entry, base64("<canvas></canvas>")]] }, 1],
+      [{ files: [...files, ["app.js", base64("requestAnimationFrame(draw)")]] }, 1],
+      [{ files: [...files, ["model.glb", base64("binary")]] }, 1],
+      [{ files: [...files, ["api/quiz", base64("{}")]] }, 1],
+      [{ scenario: "quiz", files: [...files, ["api/quiz", base64("{}")]] }, 2],
+      [{ scenario: "quiz", files: [...files, ["api/questions", base64("[]")]] }, 2],
+      [{ scenario: "quiz", files: [...files, ["api/quiz", base64(" ".repeat(128 * 1024 + 1))]] }, 1],
+      [{ scenario: "quiz", files: [...files, ["api/game", base64("{}")]] }, 1],
+      [{ files: [...files, ["style.css", base64(" ".repeat(256 * 1024))]] }, 1],
+    ]) {
+      let opened = 0, closed = 0;
+      const browser = {
+        async newPage() {
+          if (++opened === 2) throw new Error("second");
+          return { async close() { await new Promise(resolve => setImmediate(resolve)); closed++; } };
+        },
+        async newContext() { throw new Error("first"); },
+      };
+      await assert.rejects(playtest(browser, { ...request, ...overrides }), /first/u);
+      assert.equal(opened, count);
+      assert.equal(closed, 1);
+    }
+  });
+
+  await assertContractCase("only two eligible viewports with fresh pressure approval may overlap at worker admission", async () => {
+    let healthy = true;
+    const input = { entry: "index.html", widths: [1040, 390], files: [["index.html", Buffer.from("<button>Start</button>")]] };
+    const answer = (worker, request) => {
+      healthy = !healthy;
+      worker.answer([request.widths.map(width => ({ width, status: "state", issues: [], colors: 11, edges: 222, dominant: 90 }))]);
+    };
+    const options = { workerPath: fileURLToPath(import.meta.url) };
+    const { renderer, spawned } = rendererFixture(answer, { ...options, allowPairedTrials: () => healthy });
+    const rows = await Promise.all([renderer.playtest(input), renderer.playtest(input)]);
+    assert.deepEqual(rows.map(results => results.map(row => row.width)), [input.widths, input.widths]);
+    await renderer.playtest({ ...input, scenario: "koi" });
+    await renderer.playtest({ ...input, widths: [1040] });
+    await renderer.playtest({ ...input, widths: [1040, 1040] });
+    assert.deepEqual(spawned.map(({ worker }) => JSON.parse(worker.input).pairedTrials), [true, undefined, undefined, undefined, undefined]);
+    for (const extra of [{}, { allowPairedTrials() { throw new Error("no reading"); } }]) {
+      const guarded = rendererFixture(answer, { ...options, ...extra });
+      assert.equal((await guarded.renderer.playtest({ ...input, pairedTrials: true })).length, 2);
+      assert.equal(JSON.parse(guarded.spawned[0].worker.input).pairedTrials, undefined);
+    }
+  });
 
   await assertContractCase("paired rendering stays within one static revision and respects pressure at queue admission", async () => {
     let healthy = true;

@@ -32,7 +32,8 @@ test("browser checks group queue and tool durations without arbitrary labels or 
     { ...sample, diagnosticId: "three", counters: { privateName: 1, queueMs: 0, executionMs: 9000 } },
     { ...sample, diagnosticId: "four", code: "MCP_REQUEST_FAILED", counters: { browserSnapshot: 1, queueMs: 1, executionMs: 100 } }]);
   assert.deepEqual(report.browserTimings, { browserSnapshot: {
-    queueMs: { count: 2, median: 1, p95: 31 }, executionMs: { count: 2, median: 100, p95: 250 },
+    queueMs: { count: 2, median: 1, p95: 31, cumulative: 32 },
+    executionMs: { count: 2, median: 100, p95: 250, cumulative: 350, over5s: 0 },
   } });
 });
 
@@ -48,11 +49,23 @@ test("DevTools timings include failures and leave Playwright distributions indep
     { ...sample, diagnosticId: "g", counters: { browserSnapshot: 1, queueMs: 0, executionMs: 1 } }];
   for (const report of [await runtimeMetrics(records), await turnTimingReport(records)]) {
     assert.deepEqual(report.browserTimings, {
-      devtoolsSnapshot: { queueMs: distribution([31]), executionMs: distribution([250]) },
-      devtoolsAudit: { queueMs: distribution([0]), executionMs: distribution([5000]) },
-      browserSnapshot: { queueMs: distribution([2]), executionMs: distribution([8]) },
+      devtoolsSnapshot: { queueMs: { ...distribution([31]), cumulative: 31 }, executionMs: { ...distribution([250]), cumulative: 250, over5s: 0 } },
+      devtoolsAudit: { queueMs: { ...distribution([0]), cumulative: 0 }, executionMs: { ...distribution([5000]), cumulative: 5000, over5s: 0 } },
+      browserSnapshot: { queueMs: { ...distribution([2]), cumulative: 2 }, executionMs: { ...distribution([8]), cumulative: 8, over5s: 0 } },
     });
   }
+});
+
+test("slow script totals distinguish execution from queueing and ignore duplicate diagnostics", async () => {
+  const sample = { code: "MCP_REQUEST_FINISHED", instanceId: "bundled:playwright", stage: "tools_call", diagnosticId: "first",
+    counters: { browserScript: 1, queueMs: 9_000, executionMs: 5_000 } };
+  const failed = { ...sample, code: "MCP_REQUEST_FAILED", diagnosticId: "last",
+    counters: { browserScript: 1, queueMs: 12, executionMs: 15_250 } };
+  const result = await turnTimingReport([sample, failed, failed]);
+  assert.deepEqual(result.browserTimings.browserScript, {
+    queueMs: { count: 2, median: 12, p95: 9_000, cumulative: 9_012 },
+    executionMs: { count: 2, median: 5_000, p95: 15_250, cumulative: 20_250, over5s: 1 },
+  });
 });
 
 test("start time requires the exact Task and attempt, regardless of log order", async () => {

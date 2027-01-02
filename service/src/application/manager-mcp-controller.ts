@@ -18,7 +18,7 @@ import { managerDesignTemplates } from "./project-design-templates-view.js";
 import { assetAssignment, dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
 import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
-  PLANNING_STAGE_ID, ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanReviews, projectPlanStageReview, projectPlanStageStatus,
+  PLANNING_STAGE_ID, ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanReviews, projectPlanStageReview, projectPlanStageStatus, projectPlanTasksDone,
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
   taskRecoveryLimits, taskRecoveryRepeatsModel, taskRecoveryStep, untriedModelProfileIds, activeTasksByProfile, spawnSubagentId, dependencySatisfied,
   subagentProfileId, validateTaskGitContract, type TaskGitContract, type TaskRecoveryStep } from "../domain/index.js";
@@ -679,8 +679,11 @@ export class ManagerMcpController {
           // Bind the first assignment only to this automatic transition, never a later human decision.
           const advanced = handoff && completed?.byDefault === true && current.version === result.state.version + 1 &&
             plan.accepted && plan.activeStageIds.includes(String(args.handoffStageId)) && plan.waitingOnYou.length === 0;
+          // A single owner may reuse the whole phase only when it has no separate planned tasks.
+          const target = advanced && current.stages.find(stage => stage.id === args.handoffStageId);
           return { status: "recorded", action: completed ? "stageApproved" : result.action, plan,
             ...(advanced ? { oneShotHandoff: true } : {}),
+            ...(target && !target.tasks.length && target.doneWhen.length ? { handoffCriteria: target.doneWhen } : {}),
             attention: completed ? `${projectPlanPhaseLabel(current, submitted)} is complete. Follow the updated plan and the latest feedback. No further approval is needed for this phase.`
               : "The review has changed. Follow the latest plan and feedback without resubmitting this result." };
         }
@@ -938,10 +941,20 @@ export class ManagerMcpController {
       return refuse(code, missing ? 404 : 409, missing ? undefined : rounds);
     }
     const stage = plan.stages.find(({ id }) => id === decision.stageId)!;
+    // The opening shortcut promises independent work. Omitting request-level dependencies
+    // must not start a Task before its prerequisites in the accepted plan.
+    const ready = openingPlanVersion !== undefined && stage.tasks.some(task => task.after.length)
+      ? projectPlanTasksDone(stage, items) : undefined;
     for (const { planTaskId } of decision.features) {
-      if (planTaskId === undefined) continue;
+      if (planTaskId === undefined) {
+        if (ready) return refuse("MANAGER_TOOL_PLAN_TASK_INVALID", 409, rounds);
+        continue;
+      }
       const task = stage.tasks.find(({ id }) => id === planTaskId);
       if (task === undefined || task.owner === "you") return refuse("MANAGER_TOOL_PLAN_TASK_INVALID", 400, rounds);
+      if (ready && task.after.some(id => !ready.has(id) || decision.features.some(feature => feature.planTaskId === id))) {
+        return refuse("MANAGER_TOOL_PLAN_TASK_INVALID", 409, rounds);
+      }
     }
     return continuesRound;
   }

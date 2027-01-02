@@ -171,6 +171,16 @@ async function stablyCovered(page, target, position) {
 /** Recognize a single, flat GLB export only. Compare the actual vertex and index bytes
  * of every part during sampling. A filename, a mesh count or a loaded URL cannot identify a group. */
 export function flatModelParts(bytes, baked = false) {
+  return modelParts(bytes, baked, false);
+}
+
+/** Ponds may pair a skinned swimmer with a detached rig instanced as a school.
+ * Preserve bind-pose bytes for those models, never bake their transforms. */
+export function pondModelParts(bytes) {
+  return modelParts(bytes, true, true);
+}
+
+function modelParts(bytes, baked, allowRig) {
   if (!Buffer.isBuffer(bytes) || bytes.length < 28 || bytes.readUInt32LE(0) !== 0x46546c67 ||
       bytes.readUInt32LE(4) !== 2 || bytes.readUInt32LE(8) !== bytes.length || bytes.readUInt32LE(16) !== 0x4e4f534a) return;
   const size = bytes.readUInt32LE(12), bin = 28 + size;
@@ -181,10 +191,22 @@ export function flatModelParts(bytes, baked = false) {
   catch { return; }
   const roots = gltf?.scenes?.[0]?.nodes, length = gltf?.buffers?.[0]?.byteLength;
   if (gltf?.asset?.version !== "2.0" || gltf.scenes?.length !== 1 || (gltf.scene ?? 0) !== 0 ||
-      !Array.isArray(roots) || roots.length < 2 || roots.length > 128 || !Array.isArray(gltf.nodes) || roots.length !== gltf.nodes.length ||
+      !Array.isArray(roots) || roots.length > 128 || !Array.isArray(gltf.nodes) ||
       !Array.isArray(gltf.meshes) || !Array.isArray(gltf.accessors) || !Array.isArray(gltf.bufferViews) ||
       !Array.isArray(gltf.buffers) || gltf.buffers.length !== 1 || gltf.buffers[0]?.uri !== undefined || !Number.isSafeInteger(length) ||
       length <= 0 || bytes.length - bin - length < 0 || bytes.length - bin - length > 3) return;
+  const rigged = allowRig && roots.length === 1;
+  let meshNodes = roots;
+  if (rigged) {
+    const joints = gltf.skins?.[0]?.joints, children = gltf.nodes[roots[0]]?.children;
+    if (gltf.nodes.length > 256 || !Array.isArray(gltf.skins) || gltf.skins.length !== 1 ||
+        !Array.isArray(joints) || joints.length < 2 || joints.length > 128 || !Array.isArray(children) ||
+        children.length > 129 || !Array.isArray(gltf.animations) ||
+        !gltf.animations.some(a => typeof a?.name === "string" && /^swim$/iu.test(a.name))) return;
+    meshNodes = children.filter(id => gltf.nodes[id]?.mesh !== undefined);
+    if (meshNodes.length < 2 || meshNodes.length !== gltf.meshes.length ||
+        meshNodes.length !== gltf.nodes.filter(n => n?.mesh !== undefined).length) return;
+  } else if (roots.length < 2 || roots.length !== gltf.nodes.length) return;
   const hash = createHash("sha256"), parts = [], seen = new Set();
   let total = 0;
   function add(accessorId, indices) {
@@ -205,11 +227,11 @@ export function flatModelParts(bytes, baked = false) {
     hash.update(data);
     return data;
   }
-  for (const index of roots) {
+  for (const index of meshNodes) {
     if (!Number.isSafeInteger(index)) return;
     const node = gltf.nodes[index], id = node?.extras?.orchestraId;
     if (typeof id !== "string" || !/^[\w.-]{1,96}$/u.test(id) || seen.has(id) || node.children?.length ||
-        node.skin !== undefined || !Number.isSafeInteger(node.mesh) || node.extensions) return;
+        node.skin !== (rigged ? 0 : undefined) || !Number.isSafeInteger(node.mesh) || node.extensions) return;
     const primitives = gltf.meshes[node.mesh]?.primitives;
     if (!Array.isArray(primitives) || primitives.length !== 1) return;
     const primitive = primitives[0];
@@ -221,7 +243,7 @@ export function flatModelParts(bytes, baked = false) {
     // drops its object ID. Match exact Float32 positions and triangle indices.
     // Never approximate a rotated, nested, skinned or scaled GLB.
     let batchHash;
-    if (baked) {
+    if (baked && !rigged) {
       const shift = node.translation ?? [0,0,0];
       if (node.rotation || node.matrix || node.scale || !Array.isArray(shift) ||
           shift.length !== 3 || !shift.every(Number.isFinite)) return;
@@ -234,7 +256,7 @@ export function flatModelParts(bytes, baked = false) {
     }
     parts.push({ id, positions:positions.length, indices:indices.length, ...(batchHash && {batchHash}) });
   }
-  return { parts, total, hash:hash.digest("hex") };
+  return { parts, total, hash:hash.digest("hex"), ...(rigged && { rigged:true }) };
 }
 
 /** Replay one safe input. A separate offline context follows the same timeline without the action. */
@@ -262,7 +284,8 @@ async function trial(browser, files, entry, width, analysis, scenario) {
       await route.fulfill({body:file,headers,contentType:types.get(extname(path).toLowerCase()) ?? "application/json"});
       if (!models.has(path) && /\.glb$/iu.test(path) && file.length >= 20 && file.readUInt32LE(0) === 0x46546c67 &&
           file.readUInt32LE(4) === 2 && file.readUInt32LE(8) === file.length)
-        models.set(path, (scenario === "aquarium" || scenario === "koi") && models.size < 8 ? flatModelParts(file, scenario === "koi") : undefined);
+        models.set(path, models.size >= 8 ? undefined : scenario === "koi" ? pondModelParts(file) :
+          scenario === "aquarium" ? flatModelParts(file) : undefined);
     });
     const page=await context.newPage();
     context.on("page",p=>void p.close().catch(()=>{}));
@@ -381,10 +404,42 @@ export async function playtest(browser,request) {
     if(types.has(extname(path).toLowerCase()) || /^api\/(questions|quiz|fish|turtles|pond|game|level)$/u.test(path))files.set(path,Buffer.from(data,"base64"));
   }
   if(!files.has(request.entry)||!/[.]html?$/i.test(request.entry))throw Error("INVALID_TRIAL");
+  if (request.pairedTrials === true && lightViewports(request, files)) {
+    // Never share a context, an analysis page, or an input with another width.
+    // Drain a failed sibling before closing Chromium. Do not replay user gestures.
+    const results = await Promise.allSettled(request.widths.map(async width => {
+      const analysis = await browser.newPage({ offline: true, serviceWorkers: "block" });
+      try { return await trial(browser, files, request.entry, width, analysis, request.scenario); }
+      finally { await analysis.close(); }
+    }));
+    return results.map(result => {
+      if (result.status === "rejected") throw result.reason;
+      return result.value;
+    });
+  }
   const analysis=await browser.newPage({offline:true,serviceWorkers:"block"});
   try {
     const observations=[];
     for(const width of request.widths)observations.push(await trial(browser,files,request.entry,width,analysis,request.scenario));
     return observations;
   }finally{await analysis.close();}
+}
+
+/** Keep concurrent trials within the small text-only worker budget. This is
+ * a load heuristic. The offline sandbox and evidence checks always apply. */
+function lightViewports(request, files) {
+  if (request.widths.length !== 2 || request.widths[0] === request.widths[1] ||
+      request.scenario === "koi" || request.scenario === "aquarium" || files.size !== request.files.length) return false;
+  let remaining = 256 * 1024;
+  for (const [path, bytes] of files) {
+    remaining -= bytes.length;
+    // A sealed quiz response is plain local data. Never contact a server or
+    // share state between widths. The service rechecks its generation afterward.
+    const quizData = request.scenario === "quiz" && bytes.length <= 128 * 1024 &&
+      (path === "api/questions" || path === "api/quiz");
+    if (remaining < 0 || (!quizData && !/\.(?:html?|css|m?js)$/iu.test(path)) ||
+        /\0|canvas|webgl|webgpu|webassembly|requestanimationframe|worker\s*\(|(?:data|blob):|<(?:video|audio|img)\b/iu.test(bytes.toString("utf8")))
+      return false;
+  }
+  return true;
 }

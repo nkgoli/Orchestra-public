@@ -305,6 +305,42 @@ export async function verifyContract() {
     assert.match(MANAGER_DESIGN_GUIDANCE, /its tokens the project's theme variables, built from its token file \(design_read with tokens: true\) with Style Dictionary/u);
   });
 
+  await assertContractCase("Numbered design rows save the same editable drawing as literal SVG and HTML", async () => {
+    const f = fixture();
+    const tools = new Map();
+    registerManagerCommandTools({ registerTool: (name, definition) => tools.set(name, definition) });
+    const schema = tools.get("design_write").inputSchema.htmlParts;
+    const rows = Array.from({ length: 48 }, (_, i) => [i * 2, i % 6 + 1, i % 2 ? "#de5414" : "#efdf86"]);
+    const dots = { id: "dots", html: '<circle cx="{{0}}" cy="{{1}}" r="{{1}}" fill="{{2}}"/>', rows };
+    const label = { id: "legend", html: '<p>{{1}} ({{0}})</p>', rows: [[12, "Leaves"], [4, "Trees"]] };
+    const scene = "<svg>" + rows.map(([x, y, fill]) =>
+      '<circle cx="' + x + '" cy="' + y + '" r="' + y + '" fill="' + fill + '"/>').join("") + "</svg>";
+    const literal = "<main>" + scene + "<p>Leaves (12)</p><p>Trees (4)</p></main>";
+    const html = "<main><svg>{{part:dots}}</svg>{{part:legend}}</main>";
+    const screen = { id: "fall", title: "Fall", html };
+    const design = { format: "html", title: "Park", screens: [screen] };
+    const args = { name: "park", expectedRevision: 0, design, htmlParts: schema.parse([dots, label]) };
+    const expanded = { ...args, design: { ...design, screens: [{ ...screen, html: literal }] } };
+    delete expanded.htmlParts;
+    assert.ok(Buffer.byteLength(JSON.stringify(args)) < Buffer.byteLength(JSON.stringify(expanded)) * 0.5);
+    assert.equal((await f.call("design_write", args)).status, "recorded");
+    const read = () => f.designs.read("tenant-1", "project-1", "park");
+    assert.deepEqual((await read()).document, parseProjectDesignDocument(expanded.design));
+    for (const change of [{ rows: [] }, { rows: Array(129).fill(rows[0]) }, { rows: [Array(9).fill(1)] },
+      { rows: [[false]] }, { rows: [["x".repeat(257)]] }]) {
+      assert.equal(schema.safeParse([{ ...dots, ...change }]).success, false);
+    }
+    for (const change of [{ rows: [] }, { values: ["1"] }, { rows: [[1, 2]] }, { rows: [[1, 2, 3, 4]] },
+      { rows: [[1, 2, 'x" onload="x']] }, { rows: [[1, 2, "{{0}}"]] }, { rows: [[1, 2, null]] },
+      { rows: Array(129).fill(rows[0]) }, { html: "{{0}}{{2}}" }, { html: "{{0}}{{8}}" },
+      { html: "{{value}}" }, { html: "{{part:legend}}" }, { html: "<script>{{0}}</script>", rows: [[1]] },
+      { html: "{{0}}".repeat(400), rows: [["x".repeat(250)]] }]) {
+      const result = await f.call("design_write", { ...args, expectedRevision: 1, htmlParts: [{ ...dots, ...change }, label] });
+      assert.deepEqual([result.status, result.code], ["rejected", "DESIGN_HTML_INVALID"]);
+    }
+    assert.equal((await read()).version, 1);
+  });
+
   await assertContractCase("UI-175/FR-TOOL-001: repeated authored fragments expand literally, once, before design validation", async () => {
     const f = fixture();
     const tools = new Map();
@@ -354,6 +390,9 @@ export async function verifyContract() {
     const one = { ...design, screens: [{ ...design.screens[0], html: "<main>{{part:label}}</main>" }] };
     const missing = await f.call("design_write", { name: "map", expectedRevision: 0, design: one });
     assert.equal(missing.code, "DESIGN_HTML_INVALID");
+    const unfilled = { ...one, screens: [{ ...one.screens[0], html: "<p>{{0}}</p>" }] };
+    const incomplete = await f.call("design_write", { name: "map", expectedRevision: 0, design: unfilled });
+    assert.equal(incomplete.code, "DESIGN_HTML_INVALID");
     const single = await f.call("design_write", { name: "map", expectedRevision: 0, design: one, htmlParts: [label] });
     assert.equal(single.status, "recorded");
     // The repeated fragment fits one screen, but the combined UTF-8 document exceeds the normal design budget.

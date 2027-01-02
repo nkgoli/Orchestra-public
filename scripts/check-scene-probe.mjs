@@ -226,6 +226,19 @@ export async function verifyScenes(browser) {
       }
     }
   }
+  // A layered tank has no unique canvas. A transparent moving wrapper
+  // overlapping a visible turtle must still fail the swimming check.
+  for (const empty of [false, true]) {
+    const html = aquarium(false).replaceAll(".tank", ".water").replace('class="tank">',
+      'class="water" role="img"><canvas style="position:absolute"></canvas><canvas style="position:absolute"></canvas>') +
+      (empty ? '<style>.fish{opacity:0;top:150px}</style>' : "");
+    const rows = await playtest(browser, { scenario: "aquarium", widths: [1040, 390], entry: "index.html",
+      files: [["index.html", Buffer.from(html).toString("base64")], ["model.glb", model.toString("base64")]] });
+    for (const row of rows) {
+      assert.deepEqual(row.features.map(feature => feature.status), [empty ? "failed" : "passed", "passed", "passed"]);
+      assert.equal(row.status, empty ? "unconfirmed" : "state");
+    }
+  }
   for (const responsive of [false, true]) {
     const html = shell + '<canvas aria-label="Aquarium tank"></canvas>' +
       '<label><input type="checkbox" role="switch" checked>Tank light</label>' +

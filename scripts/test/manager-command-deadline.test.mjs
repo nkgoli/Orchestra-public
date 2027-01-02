@@ -69,6 +69,34 @@ test("One shot chains the authored assignment only to a confirmed automatic plan
     assert.equal(stopped.requestId, opening.requestId);
     assert.equal(stopped.delegationRequestId, work.requestId);
   }
+  // The exact stage criteria must come from the confirmed revision, never from guessed defaults.
+  const first = { ...work.assignments[0], ref: "intro", acceptanceCriteria: "stage.doneWhen" };
+  const inherited = { ...work, assignments: [first] };
+  const handoffCriteria = ["The first screen opens", "Keyboard controls work"];
+  await call({ ...success, handoffCriteria }, inherited);
+  assert.deepEqual(calls[1].arguments.assignments, [{ ...first, acceptanceCriteria: handoffCriteria }]);
+  assert.equal(first.acceptanceCriteria, "stage.doneWhen");
+  for (const invalid of [undefined, [], [" "], [null], ["x".repeat(81)], Array(9).fill("x")]) {
+    assert.equal((await call({ ...success, handoffCriteria: invalid }, inherited)).delegation, "notDispatched");
+    assert.equal(calls.length, 1);
+  }
+
+  const intro = { ...first, acceptanceCriteria: ["Introduction opens"] };
+  const credits = { ...first, ref: "credits", acceptanceCriteria: ["Credits open"] };
+  const batch = { ...work, assignments: [intro, credits] };
+  await call(success, batch);
+  assert.deepEqual(calls[1].arguments.assignments, batch.assignments);
+  assert.equal(calls[1].arguments.openingPlanVersion, 3);
+  assert.equal(calls.length, 2, "one service request files both independent outcomes");
+  assert.equal((await call({ ...success, oneShotHandoff: false }, batch)).delegation, "notDispatched");
+  assert.equal(calls.length, 1);
+  for (const assignments of [[first, credits], [{ ...first, planTaskId: "partial" }], [intro, intro], [],
+    ...[{ publishToProject: true }, { action: "publishPreview" }, { historyPolicy: "rewrite" }, { reviewedAssets: [{}] },
+      { dependsOn: ["intro"] }, { taskDependencyWorkItemIds: ["other"] }, { artifactPolicy: "workspaceChanges" },
+    ].map(change => [intro, { ...credits, ...change }])]) {
+    assert.equal((await call(success, { ...work, assignments })).code, "MANAGER_TOOL_HANDOFF_INVALID");
+    assert.equal(calls.length, 0, "invalid batch cannot advance Phase 0");
+  }
   const refused = await call({ status: "rejected", instruction: "Supply the missing design." });
   assert.equal(refused.instruction, "Supply the missing design.");
   const clock = fakeClock();

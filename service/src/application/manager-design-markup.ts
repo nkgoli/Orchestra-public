@@ -19,7 +19,36 @@ function checkLength(length: number): void {
   if (length > PROJECT_DESIGN_HTML_LIMITS.html) invalid("The expanded markup exceeds 96 KiB for one screen.");
 }
 
-/** A part is either a literal fragment or one literal slot filled once per supplied value, in order. */
+/** A row describes one copy of a fragment. Slots are positional literals, never expressions.
+ * Check the size before appending each substitution, including repeated uses of a column. */
+function expandRows(html: string, rows: unknown): string {
+  if (!Array.isArray(rows) || !rows.length || rows.length > 128) invalid("htmlParts: supply 1 to 128 rows.");
+  const pieces = html.split(/\{\{([0-7])\}\}/gu);
+  const columns = new Set(pieces.filter((_, index) => index % 2 === 1).map(Number));
+  if (!columns.size || Math.max(...columns) !== columns.size - 1 ||
+      pieces.some(piece => piece.includes("{{") || piece.includes("}}"))) {
+    invalid("htmlParts: use consecutive slots {{0}} through at most {{7}} with rows.");
+  }
+  let output = "";
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length !== columns.size) invalid("htmlParts: supply one cell per numbered slot in each row.");
+    const cells = row.map((cell: unknown) => {
+      if (typeof cell === "number" && Number.isFinite(cell)) return String(cell);
+      if (typeof cell !== "string" || !PART_VALUE.test(cell) || !cell.trim()) {
+        invalid("htmlParts: each cell must be a number or a plain label, color, path or transform of 1 to 256 characters.");
+      }
+      return cell;
+    });
+    for (const [index, piece] of pieces.entries()) {
+      const text = index % 2 ? cells[Number(piece)]! : piece;
+      checkLength(output.length + text.length);
+      output += text;
+    }
+  }
+  return output;
+}
+
+/** A part is a literal fragment, one slot repeated for each value, or a fragment repeated for each row. */
 function readParts(input: unknown): Map<string, string> {
   const parts = new Map<string, string>();
   if (input === undefined) return parts;
@@ -28,13 +57,18 @@ function readParts(input: unknown): Map<string, string> {
   }
   for (const entry of input) {
     const part = managerToolObject(entry);
-    const { id, html, values } = part;
-    if (Object.keys(part).some(key => !["id", "html", "values"].includes(key)) ||
+    const { id, html, values, rows } = part;
+    if (Object.keys(part).some(key => !["id", "html", "values", "rows"].includes(key)) ||
         typeof id !== "string" || !PART_ID.test(id) || ["shared", "value"].includes(id) || parts.has(id)) {
-      invalid("htmlParts: use {id, html, values?} with a unique lower-case id other than shared or value.");
+      invalid("htmlParts: use {id, html, values? or rows?} with a unique lower-case id other than shared or value.");
     }
     if (typeof html !== "string" || !html.trim()) invalid("htmlParts: give each part nonempty markup.");
     checkLength(html.length);
+    if (rows !== undefined) {
+      if (values !== undefined) invalid("htmlParts: choose either rows or values per part.");
+      parts.set(id, expandRows(html, rows));
+      continue;
+    }
     const chunks = html.split(VALUE);
     if (chunks.some(chunk => chunk.includes("{{") || chunk.includes("}}"))) invalid("htmlParts cannot contain other slots.");
     if (values === undefined) {
@@ -63,7 +97,7 @@ function readParts(input: unknown): Map<string, string> {
 export function parseManagerDesign(input: unknown, sharedHtml: unknown, htmlParts: unknown) {
   if (sharedHtml === undefined && htmlParts === undefined) {
     const document = parseProjectDesignDocument(input);
-    if (document.screens.some(screen => screen.html && /\{\{(?:part:|shared\}\}|value\}\})/u.test(screen.html))) {
+    if (document.screens.some(screen => screen.html && /\{\{(?:part:|(?:shared|value|\d+)\}\})/u.test(screen.html))) {
       invalid("Provide htmlParts or sharedHtml to fill the design's markup slots.");
     }
     return document;

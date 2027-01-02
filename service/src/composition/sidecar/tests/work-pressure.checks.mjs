@@ -12,7 +12,7 @@ import { assertContractCase } from "../../../../../testkit/scenarios/contract-ca
 const MiB = 1024 ** 2;
 const normal = { memory: 8192 * MiB, disk: 16384 * MiB, gpu: 20 };
 
-function fixture() {
+function fixture(now) {
   const host = { ...normal }, events = [], timers = [], signals = [];
   const limits = adjustableLimits(() => ({ hostSampleSeconds: 5, hostGpuBusyPercent: 85 }));
   const source = {
@@ -28,7 +28,7 @@ function fixture() {
       const timer = { tick, unref() {} };
       timers.push(timer);
       return timer;
-    });
+    }, now);
   const slots = new SubagentTurnSlots({ limit: 3, hostPressure: () => pressure.throttled,
     keyCapacity: key => key === "host-work:gpu" ? 1 : 2,
     changed: () => pressure.watch(slots.busy, () => slots.admitQueued()) });
@@ -43,6 +43,30 @@ function fixture() {
 /** The questions below concern admissions only. A running process keeps its
  * slot until the real turn returns, even if the simulated pressure has cleared. */
 export async function verifyContract() {
+  await assertContractCase("only fresh, complete, healthy samples allow overlapping browser checks", async () => {
+    let ms = 0;
+    const { pressure, poll } = fixture(() => ms);
+    try {
+      pressure.watch(true, () => {});
+      assert.equal(pressure.canPairBrowserTrials, false);
+      await setImmediate();
+      assert.equal(pressure.canPairBrowserTrials, true);
+      ms = 10_000;
+      assert.equal(pressure.canPairBrowserTrials, false, "stale sample");
+      for (const reading of [{ disk: undefined }, { memory: Number.NaN }, { gpu: undefined },
+        { memory: 2100 * MiB }, { disk: 4200 * MiB }, { gpu: 86 }]) {
+        await poll(normal);
+        assert.equal(pressure.canPairBrowserTrials, true);
+        await poll(reading);
+        assert.equal(pressure.canPairBrowserTrials, false);
+      }
+      await poll(normal);
+      assert.equal(pressure.canPairBrowserTrials, true);
+      pressure.watch(false, () => {});
+      assert.equal(pressure.canPairBrowserTrials, false, "drop readings at idle");
+    } finally { pressure.close(); }
+  });
+
   await assertContractCase("Sustained disk pressure serializes cross-project heavy work, then reopens only spare capacity", async () => {
     const { slots, events, timers, signals, pressure, poll } = fixture();
     const owner = Promise.withResolvers(), started = [];

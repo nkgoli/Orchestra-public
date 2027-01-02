@@ -152,6 +152,27 @@ export function toolTime(row, key) {
   return detail[key];
 }
 
+/** Score the improvement tracker independently of the regression gate. A fast subset must
+ * never satisfy a target for the full series. Keep raw timings available on partial runs. */
+function improvementTargets(metrics, features, efficiency) {
+  const { baseline, candidate } = metrics.completion;
+  const matched = baseline.runs === candidate.runs && baseline.runs >= policy.minimumRuns &&
+    features.length > 0 && [metrics.completion, ...features].every(pair =>
+      pair.baseline.passRate === 1 && pair.candidate.passRate === 1);
+  const result = (pair, qualifies) => {
+    if (!matched || pair.baseline.count !== baseline.runs || pair.candidate.count !== candidate.runs) return "inconclusive";
+    return qualifies(pair.baseline.median, pair.candidate.median);
+  };
+  const reduction = (pair, minimum) => result(pair, (before, after) =>
+    before === 0 ? "inconclusive" : after * 100 <= before * (100 - minimum) ? "met" : "open");
+  return {
+    firstSlotUnder15s: result(efficiency.firstSlotMs, (_, after) => after < 15_000 ? "met" : "open"),
+    delivery25Percent: reduction(metrics.elapsedMs, 25),
+    repeatedFileReads50Percent: reduction(efficiency.repeatedFileReads, 50),
+    tokens30Percent: reduction(efficiency.totalTokens, 30),
+  };
+}
+
 function compareGroup(group) {
   const metrics = {
     completion: compareRate(group, row => delivered(row) ? "passed" : "failed"),
@@ -193,6 +214,10 @@ function compareGroup(group) {
     repeatedStatusPolls: repeats("statusPolls"),
     repeatedImagePaths: repeats("imageViews"),
     totalTokens: compareEfficiency(group, row => row.efficiency?.usage?.totalTokens),
+    // Keep cache traffic visible. Provider-reported totals alone cannot distinguish a
+    // larger retained context from more generated output or more requests.
+    usage: Object.fromEntries(["requestCount", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"]
+      .map(field => [field, compareEfficiency(group, row => row.efficiency?.usage?.[field])])),
     repeatedReads: compareEfficiency(group, row => row.efficiency?.reads?.observed > 0 ? row.efficiency.reads.repeated : undefined),
     executionMs: compareEfficiency(group, row => row.elapsedMs - row.permissionMs),
     foregroundMs: compareEfficiency(group, row => toolTime(row, "foregroundMs")),
@@ -208,7 +233,8 @@ function compareGroup(group) {
         >= policy.dropPercentagePoints * repairs.baseline.attempts * repairs.candidate.attempts ? "regression" : "stable";
     checks.push(repairs);
   }
-  return { ...group.identity, status: verdict(checks), metrics, interactions, features, repairs, efficiency };
+  return { ...group.identity, status: verdict(checks), metrics, interactions, features, repairs, efficiency,
+    targets: improvementTargets(metrics, features, efficiency) };
 }
 
 /** Compare independent grade arrays by exact benchmark configuration. Missing cohorts, timings
