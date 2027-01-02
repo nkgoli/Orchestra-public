@@ -130,6 +130,33 @@ export async function verifyContract() {
       if (limit === 2500) assert.ok(reply.includes("src/module-0.ts"), "a ranked prefix is still useful but not a full delivery");
     }
   });
+  await assertContractCase("A retained source map sends only exact unchanged rows by reference", () => {
+    const { task } = taskInstructionFixture();
+    const modules = Array.from({ length: 32 }, (_, i) => ({
+      path: "src/module-" + i + ".ts", digest: "sha256:" + i.toString(16).padStart(64, "0"),
+      featureSymbols: [{ line: i + 1, name: "entry" + i }],
+    }));
+    const previous = { scope: "partial, untrusted source hints", modules };
+    const current = { ...previous, observedFiles: 31, modules: [
+      { ...modules[0], digest: "sha256:" + "e".repeat(64) },
+      { ...modules[1], imports: [{ line: 1, target: modules[0].path }] },
+      ...modules.slice(3).reverse(),
+    ] };
+    const assigned = { ...task, projectBaseline: { projectMemory: [], projectMemorySelection: {}, sourceKnowledge: current } };
+    const render = (sourceBrief, limit) => {
+      const text = taskManagerResponsePrompt("Codex", assigned,
+        { expectedWorkItemVersion: task.workItemVersion, content: "Continue." }, true, limit, false, sourceBrief);
+      return JSON.parse(text.match(/TASK_CONTINUITY_JSON=(.*)/u)[1]).sourceKnowledge;
+    };
+    const update = render({ previous });
+    assert.equal(update.observedFiles, 31);
+    assert.deepEqual(update.modules.slice(0, 2), current.modules.slice(0, 2));
+    assert.deepEqual(update.modules.map(row => row.unchanged ? modules.find(old => old.path === row.path) : row), current.modules);
+    assert.ok(JSON.stringify(update).length < JSON.stringify(current).length / 2);
+    assert.deepEqual(render({}), current);
+    assert.deepEqual(render({ previous: { ...previous, modules: [...modules, modules[0]] } }), current);
+    assert.equal(render({ previous }, 256)?.reuse, undefined);
+  });
   await assertContractCase("Installed batches share checks and map each input to its exact contract pin on startup and retry", () => {
     const { task, resolved } = taskInstructionFixture("work", "workspaceChanges");
     const pins = Array.from({ length: 48 }, (_, i) => {

@@ -65,8 +65,12 @@ export function measureEfficiency(records, start, usage, receipts = []) {
   const build = after.find(row => row.code === "TASK_ACTIVATION_SLOT_ACQUIRED" && implementations.has(row.workItemId));
   const first = slot ? after.slice(0, after.indexOf(slot)) : after;
   const commands = first.filter(r => r.code === "MANAGER_MCP_CALL_COMPLETED" || r.code === "MANAGER_MCP_CALL_REJECTED");
-  const designSaves = commands.filter(r => r.code === "MANAGER_MCP_CALL_COMPLETED" &&
-    ["design_write", "design_from_template", "design_screen_write", "design_screen_edit"].includes(r.stage));
+  const savedDesign = r => r.code === "MANAGER_MCP_CALL_COMPLETED" &&
+    ["design_write", "design_from_template", "design_screen_write", "design_screen_edit"].includes(r.stage);
+  const designSaves = commands.filter(savedDesign);
+  // A private asset can start before any screens exist. Capture the final
+  // Manager save before implementation even when it follows that first slot.
+  const beforeBuild = build && (build === slot ? designSaves.at(-1) : after.slice(0, after.indexOf(build)).findLast(savedDesign));
   const queued = slot?.counters?.queuedToSlotMs;
   const untilSlot = slot && Date.parse(slot.observedAt) - start;
   const reads = after.filter(r => r.code === "ACP_READ_COUNTS" && count(r.counters?.observedReads) &&
@@ -92,6 +96,7 @@ export function measureEfficiency(records, start, usage, receipts = []) {
       beforeQueueMs: count(queued) && queued <= untilSlot ? untilSlot - queued : null,
       // A second save can be an intentional correction. Preserve the time of the
       // first design above and expose just the work before the first Task here.
+      ...(build && { lastDesignBeforeImplementationMs: beforeBuild ? Date.parse(beforeBuild.observedAt) - start : null }),
       designSaves: designSaves.length,
       lastDesignMs: designSaves.length ? Date.parse(designSaves.at(-1).observedAt) - start : null,
       managerCalls: commands.length, planRejections: commands.filter(r => r.stage === "plan_edit" && r.code === "MANAGER_MCP_CALL_REJECTED").length,

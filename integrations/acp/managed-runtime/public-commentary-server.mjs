@@ -176,7 +176,7 @@ if (bridgeSession) {
         expanded: z.boolean().optional().describe("Return repeated sharedHtml inline on each screen."),
         screen: z.string().min(1).max(200).optional().describe("An HTML design's screen, by id or title, whose markup to read with the stylesheet."),
         tokens: z.boolean().optional().describe("true returns the design's look as one standard token file (Design Tokens 2025.10) with a Style Dictionary configuration that builds the project's CSS variables or Tailwind theme from it, instead of the design.") },
-    }, (input) => projectDesignReadToolResult("read", input, { compactScreens: terminalSession && !offers("design") }));
+    }, (input) => projectDesignReadToolResult("read", input, { ...mcpOptions, compactScreens: terminalSession && (!offers("design") || taskToolGroups?.has("sharedhtml")) }));
     if (!readSession && offers("design")) {
       const { design, screen, stylesheet, edit } = designSchemas();
       registerTool("design_screen_write", {
@@ -292,7 +292,7 @@ if (terminalSession) {
 function taskToolGroupsFrom(value) {
   if (value === undefined) return undefined;
   const groups = value === "none" ? [] : value.split(",");
-  return groups.every((group) => ["design", "research", "deliberation", "collaboration", "image", "review", "selfcheck"].includes(group)) ? new Set(groups) : undefined;
+  return groups.every((group) => ["design", "sharedhtml", "research", "deliberation", "collaboration", "image", "review", "selfcheck"].includes(group)) ? new Set(groups) : undefined;
 }
 
 /** Register a callback through the Task collaboration wrapper where applicable; the wrapper currently leaves calls unchanged. */

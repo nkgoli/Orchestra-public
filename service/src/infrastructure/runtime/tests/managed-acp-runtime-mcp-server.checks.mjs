@@ -340,7 +340,8 @@ export async function verifyContract() {
       collaboration: ["collaboration_ask", "collaboration_answer", "collaboration_inbox", "collaboration_acknowledge", "collaboration_escalate"] };
     const every = Object.keys(optional);
     for (const [role, value, shown] of [["consultant", undefined, every], ["consultant", "design,unknown", every], ["consultant", "none", []],
-      ["consultant", "design,image", ["design", "image"]], ["consultant", "research", ["research"]],
+      ["consultant", "design,image", ["design", "image"]], ["consultant", "design,sharedhtml,image", ["design", "image"]],
+      ["consultant", "research", ["research"]],
       ["consultant", "deliberation,collaboration", ["deliberation", "collaboration"]],
       // The variable never changes what the Agent or a reader sees.
       ["manager", "none", ["design"]], ["reader", "design,image", []]]) {
@@ -587,6 +588,20 @@ export async function verifyContract() {
     const read = async (page, args = {}, compactScreens = true) => JSON.parse((await projectDesignReadToolResult("read",
       { name: "emberfall", ...args }, { ...answer(page), compactScreens })).content[0].text);
     const packed = await read(whole);
+    // Exercise actual MCP registration. A builder and an author can both have
+    // write tools, but only the builder should receive shared markup by default.
+    for (const [groups, expected] of [["design,sharedhtml,image", packed], ["design,image", whole]]) {
+      const client = new Client({ name: "task-design-read", version: "1" }, { capabilities: {} });
+      try {
+        const fixture = answer(whole);
+        await connectOwned(client, { ORCHESTRA_AGENT_BRIDGE_URL: fixture.base, ORCHESTRA_AGENT_BRIDGE_TOKEN: fixture.token,
+          ORCHESTRA_AGENT_BRIDGE_ROLE: "consultant", ORCHESTRA_AGENT_TASK_TOOLS: groups }, { fetchImpl: fixture.fetchImpl });
+        for (const args of [{}, { expanded: true }]) {
+          const result = await client.callTool({ name: "design_read", arguments: { name: "emberfall", ...args } });
+          assert.deepEqual(JSON.parse(result.content[0].text), args.expanded ? whole : expected);
+        }
+      } finally { await client.close(); }
+    }
     assert.ok(JSON.stringify(packed).length < JSON.stringify(whole).length);
     assert.deepEqual(packed.design.screens.map(s => ({ ...s, html: s.html.replace("{{shared}}", () => packed.sharedHtml) })), screens);
     for (const args of [{ screen: "map" }, { expanded: true }, { tokens: true }]) assert.deepEqual(await read(whole, args), whole);

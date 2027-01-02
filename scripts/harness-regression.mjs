@@ -100,21 +100,23 @@ function compareEfficiency(group, read) {
     ? 100 * (baseline.median - candidate.median) / baseline.median : null };
 }
 
-// The Manager's last design save is measured before the first Task. If a design
-// Task ran ahead of implementation that boundary cannot explain implementation time.
+// Older runs only recorded saves before the first Task. Use that milestone
+// for implementation only when both starts coincided.
 function compareDesign(group) {
   const milestone = (row, field) => {
     const start = row.efficiency?.start;
     const manager = row.efficiency?.manager;
-    const last = start?.lastDesignMs, slot = start?.toSlotMs;
-    if (slot !== start?.toImplementationMs || !Number.isSafeInteger(slot) ||
-        !Number.isSafeInteger(last) || last < 0 || last > slot) return;
+    const slot = start?.toSlotMs, build = start?.toImplementationMs;
+    const last = start?.lastDesignBeforeImplementationMs === undefined && slot === build
+      ? start?.lastDesignMs : start?.lastDesignBeforeImplementationMs;
+    if (!Number.isSafeInteger(slot) || slot < 0 || !Number.isSafeInteger(build) || build < slot ||
+        !Number.isSafeInteger(last) || last < 0 || last > build) return;
     if (field === "lastSaveMs") return last;
-    if (field === "afterDesignMs") return slot - last;
+    if (field === "afterDesignMs") return build - last;
     // Count only the portion of the design interval after both initial receipts.
     // This is elapsed time, including any parallel activity and model latency.
     const plan = manager?.planMs, map = manager?.mapMs;
-    if ([plan, map].every(n => Number.isSafeInteger(n) && n >= 0 && n <= slot))
+    if ([plan, map].every(n => Number.isSafeInteger(n) && n >= 0 && n <= build))
       return Math.max(0, last - Math.max(plan, map));
   };
   return Object.fromEntries(["lastSaveMs", "afterPlanAndMapMs", "afterDesignMs"].map(field =>

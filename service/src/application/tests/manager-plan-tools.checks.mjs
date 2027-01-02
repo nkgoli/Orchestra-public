@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { v5 as uuid } from "uuid";
+import { registerManagerCommandTools } from "../../../../integrations/acp/managed-runtime/manager-commands.mjs";
 import { FakeEventStore, FakeProjectDesignFactory, FakeProjectPlanFactory } from "../../../../testkit/src/index.mjs";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 import { ApprovalService, ManagerHierarchyCommandJournalService, ManagerJiraCommandService, ProjectPlanCommandService, ProjectPlanService,
@@ -418,6 +419,70 @@ export async function verifyContract() {
       assert.equal(edit.planning, undefined);
       assert.equal(reads, 1);
     }
+  });
+
+  await assertContractCase("A lost early design reply can be reconciled without duplicating the goal or asset Task", async () => {
+    const f = fixture({ readPhaseMode: async () => "oneShot" });
+    const tools = new Map();
+    let loseReply = true;
+    registerManagerCommandTools({ registerTool: (name, definition, call) => tools.set(name, { ...definition, call }) }, {
+      sessionKind: "project", base: "http://127.0.0.1:43210", token: "fixture",
+      fetchImpl: async (url, { body }) => {
+        const { requestId, arguments: args } = JSON.parse(body);
+        const command = url.pathname.split("/").at(-1);
+        const result = await f.call(command, args, requestId);
+        if (command === "delegate_work" && loseReply) {
+          loseReply = false;
+          throw new Error("Lost response after dispatch");
+        }
+        return Response.json(result);
+      },
+    });
+    const tool = tools.get("delegate_work");
+    const input = { ...roundOf(fixtures, "phase-0", "tree", { kind: "design", artifactPolicy: "projectOutput",
+      title: "Model the garden tree", instructions: "Create a tree in Blender and save output/tree.blend.",
+      acceptanceCriteria: ["A tree model"], evidenceRequirements: ["Verify the saved .blend file"] }),
+      requestId: "make-tree", startPlanning: { goal: "Create a private garden" } };
+    const args = Object.fromEntries(Object.entries(input).map(([key, value]) => [key, tool.inputSchema[key].parse(value)]));
+    const send = async () => JSON.parse((await tool.call(args)).content[0].text);
+    const interrupted = await send();
+    assert.equal(interrupted.planningReceipt.version, 1);
+    assert.equal(interrupted.next, undefined);
+    assert.match(interrupted.delegationInstruction, /Check the assignment receipt/u);
+    assert.equal((await f.projectJira()).items.length, 1);
+    const retry = await send();
+    assert.equal(retry.status, "committed", JSON.stringify(retry));
+    assert.equal(retry.planningReceipt.requestId, interrupted.planningReceipt.requestId);
+    assert.equal((await f.projectJira()).items.length, 1);
+    assert.equal((await f.plans.read("tenant-1", "project-1")).version, 1);
+  });
+
+  await assertContractCase("A new One shot can start a real design while drafting, never implementation or a stale request", async () => {
+    let mode = "guided";
+    const f = fixture({ readPhaseMode: async () => mode });
+    const draft = { expectedVersion: 0, openDesign: true, ops: [{ op: "setGoal", goal: "Create a private garden" }] };
+    assert.equal((await f.call("plan_edit", draft)).code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+    assert.equal(await f.plans.read("tenant-1", "project-1"), undefined);
+    mode = "oneShot";
+    const receipt = await f.call("plan_edit", draft, "draft");
+    assert.equal(receipt.designOpening, true);
+    assert.equal(receipt.plan.accepted, false);
+    const request = kind => ({ ...roundOf(fixtures, "phase-0", "tree", { kind, artifactPolicy: "projectOutput" }),
+      designPlanVersion: receipt.plan.version });
+    assert.equal((await f.call("delegate_work", request("implementation"))).code, "MANAGER_TOOL_HANDOFF_INVALID");
+    mode = "guided";
+    assert.equal((await f.call("delegate_work", request("design"))).code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+    assert.equal((await f.projectJira()).items.length, 0);
+    mode = "oneShot";
+    const created = await f.call("delegate_work", request("design"), "tree");
+    assert.equal(created.status, "committed", JSON.stringify(created));
+    const edited = await f.call("plan_edit", { expectedVersion: 1,
+      ops: [{ op: "addStage", id: "grow", title: "Garden", doneWhen: ["The tree grows"] }] });
+    assert.equal(edited.plan.version, 2);
+    assert.deepEqual(await f.call("delegate_work", request("design"), "tree"), created);
+    assert.equal((await f.call("delegate_work", request("design"))).code, "MANAGER_TOOL_STAGE_NOT_ACTIVE");
+    assert.equal((await f.projectJira()).items.length, 1);
+    assert.equal((await f.plans.read("tenant-1", "project-1")).acceptedAt, undefined);
   });
 
   await assertContractCase("A planning handoff honors Guided, explicit stops and changes between receipts", async () => {

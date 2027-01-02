@@ -39,6 +39,8 @@ Implementation, live verification and measured targets are separate. Run the tra
 ## 4. Intelligent execution planning
 
 - [ ] Reach the first real Task in under 15 seconds and reduce end-to-end delivery time by at least 25% across comparable runs. Do not trade away requested design, planning or verification.
+- [x] Let One shot start one clearly specified independent asset while the Manager prepares the map and screens. Require a confirmed new draft, recheck the mode and plan version, and keep implementation behind the existing checks. [Command tests](../scripts/test/manager-command-deadline.test.mjs) and [phase tests](../service/src/application/tests/manager-plan-tools.checks.mjs)
+- [x] Let an agent start a private Task Preview and wait for the matching browser target in one command. A failed lookup never repeats the publication. [Preview tests](../service/src/infrastructure/runtime/tests/local-coding-agent-work-executor.checks.mjs)
 - [x] Expose a verified empty inventory for a new One shot project. Return malformed plan operations together without applying a partial batch. [Context tests](../service/src/infrastructure/runtime/tests/manager-mcp-runtime.checks.mjs) and [plan tests](../service/src/application/tests/manager-plan-tools.checks.mjs)
 - [x] Prefer the longest remaining dependency chain among equally prioritized ready Tasks. Respect recovery, capacity and independent work. [Scheduling](../service/src/application/task-scheduling.ts) and [slot tests](../service/src/application/tests/subagent-turn-slots.checks.mjs)
 - [x] Combine verified files from multiple eligible direct Output dependencies. Preserve explicit choices and retries. Stop on conflicting paths or changed authority. [Eligibility](../service/src/application/dependency-output.ts) and [file tests](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs)
@@ -63,6 +65,8 @@ Implementation, live verification and measured targets are separate. Run the tra
 ## 7. Living project knowledge
 
 - [ ] Measure a 50% reduction in repeated investigations and 30% fewer tokens for equivalent verified outcomes. Count identical reads as a proxy. Where prior read coverage is absent, establish a new baseline.
+- [x] Reuse unchanged module details only when the same live attempt received the complete prior map. Replace changed rows and drop missing paths. [Context tests](../service/src/infrastructure/runtime/tests/coding-agent-profile.checks.mjs) and [session tests](../service/src/infrastructure/runtime/tests/local-coding-agent-work-executor.checks.mjs)
+- [x] Share repeated HTML across screens in implementation reads. Keep literal markup available for edits and expanded reads. [MCP tests](../service/src/infrastructure/runtime/tests/managed-acp-runtime-mcp-server.checks.mjs)
 - [x] Keep a private index of supported prepared source files across Tasks. Search dependencies, declarations and limitation markers, then recheck selected files before using them. [Inventory](../service/src/infrastructure/runtime/project-source-inventory.ts) and [workspace tests](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs)
 - [x] Carry relevant architecture notes, decisions, constraints, failures and file-backed evidence across Tasks. [Project memory](../service/src/application/relevant-project-memory.ts) and [memory tests](../service/src/application/tests/project-memory-context.checks.mjs)
 - [x] Refresh a bounded map of file dependencies, named features, controls and limitation markers in local Task context. Cite source locations and digests, discard stale entries and replace superseded decisions. This is a sample of supported sources. [Source map](../service/src/infrastructure/runtime/task-source-knowledge.ts), [checkout changes](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs), [managed Output](../service/src/infrastructure/runtime/tests/project-output-submission.checks.mjs) and [decision changes](../service/src/infrastructure/runtime/tests/manager-continuity-context.checks.mjs)
@@ -98,6 +102,12 @@ Implementation, live verification and measured targets are separate. Run the tra
 - [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
 
 ## Current local measurements
+
+### January 1, 2027 · Offline planning and context checks
+
+- **Planning.** With an independent asset in a new One shot brief, one Manager call can save the goal and delegate the design. One agent command can also start a Task Preview and wait for the browser target. Each shortcut still requires two separate service operations. The [benchmark](../scripts/harness-efficiency.mjs) tracks the first Task, the last Manager design save before implementation and the start of implementation separately. [Comparison tests](../scripts/test/harness-regression.test.mjs) exclude legacy runs that lack this design timing.
+- **Design reads.** Replaying one latest design from each of 20 saved benchmark projects reduced the combined HTML design responses from 355,531 to 253,754 bytes (28.6%). Fourteen responses shrank. All 20 reconstructed the original content exactly.
+- **Source changes.** In the 32-module fixture, two rows changed, one disappeared and the remaining rows changed order. The map went from 5,027 to 1,840 bytes (63.4%). The entire reply prompt went from 6,110 to 2,923 bytes (52.2%). These measurements cover specific messages. The live delivery, repeated investigation and provider token targets remain open.
 
 ### January 1, 2027 · Codex only
 

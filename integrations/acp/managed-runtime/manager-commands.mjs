@@ -26,6 +26,7 @@ export async function managerCommandRequest(command, input, options = {}) {
   const send = (name, args, settings) => exchange(name, args, settings, signal, deadline, deadlineMs);
   try {
     if (command === "design_write" && input.screenshots !== undefined) return await writeAndInspect(input, options, send, signal);
+    if (command === "delegate_work" && input.startPlanning !== undefined) return await startDesign(input, options, send, signal);
     if (command === "delegate_work" && input.submitPlanning !== undefined) return await submitThenDelegate(input, options, send, signal);
     return await send(command, input, options);
   } finally {
@@ -127,6 +128,42 @@ async function writeAndInspect(input, options, send, signal) {
   } finally {
     (options.unschedule ?? clearTimeout)(timer);
   }
+}
+
+/** Draft only the authored goal, then start an independent design while the
+ * Manager draws. No phase advances and both commands keep separate receipts. */
+async function startDesign(input, options, send, signal) {
+  const { startPlanning, ...work } = input;
+  const requestId = options.requestId ?? work.requestId ?? randomUUID();
+  const item = work.assignments?.[0];
+  if (options.sessionKind === "human" || work.submitPlanning !== undefined || work.stageId !== "phase-0" ||
+      work.fixes || work.replaces || work.assignments?.length !== 1 || item?.kind !== "design" ||
+      item.artifactPolicy !== "projectOutput" || (item.action ?? "work") !== "work" || item.planTaskId ||
+      item.publishToProject || item.historyPolicy === "rewrite" || item.reviewedAssets || item.dependsOn?.length ||
+      item.taskDependencyWorkItemIds?.length || !Array.isArray(item.acceptanceCriteria) || !item.acceptanceCriteria.length) {
+    return { isError: false, content: [{ type: "text", text: JSON.stringify({ status: "rejected", requestId,
+      code: "MANAGER_TOOL_HANDOFF_INVALID", instruction: "Nothing sent. Use startPlanning only for one independent private asset design in phase-0." }) }] };
+  }
+  const planId = "design-plan-" + createHash("sha256").update(requestId).digest("hex");
+  const first = await send("plan_edit", { expectedVersion: 0, openDesign: true,
+    ops: [{ op: "setGoal", goal: startPlanning.goal, guardrails: startPlanning.guardrails }] },
+    { ...options, requestId: planId, callId: randomUUID() });
+  const receipt = JSON.parse(first.content[0].text);
+  if (first.isError || receipt.status !== "recorded" || receipt.action !== "created" || receipt.designOpening !== true ||
+      receipt.plan?.version !== 1 || receipt.plan.accepted !== false || receipt.planning?.stageId !== "phase-0" ||
+      receipt.planning.explicitReview !== false || signal.aborted) {
+    return { isError: first.isError, content: [{ type: "text", text: JSON.stringify({ ...receipt,
+      delegation: "notDispatched", delegationRequestId: requestId,
+      delegationInstruction: "No Task sent. Reconcile the plan receipt before proceeding." }) }] };
+  }
+  const next = await send("delegate_work", { ...work, designPlanVersion: 1 }, { ...options, requestId });
+  const delegation = JSON.parse(next.content[0].text);
+  return { isError: next.isError, content: [{ type: "text", text: JSON.stringify({
+    ...delegation, planningReceipt: { requestId: planId, version: 1, planning: receipt.planning },
+    ...(delegation.status === "committed" && !next.isError
+      ? { next: "The draft contains the goal only. Complete the map, design and plan. Verify the asset before submitting phase-0." }
+      : { delegationInstruction: "The goal was saved. Check the assignment receipt before proceeding. Reuse requestId only for an identical retry." }),
+  }) }] };
 }
 
 /** A combined opening can send a batch only when every outcome stands alone.
@@ -387,6 +424,9 @@ export function registerManagerCommandTools(server, options = {}) {
     stop_work: { description: "Cancel and close the specified Task when authorized; this records cancellation, not success. Supply its observed revision and whether external effects have been reconciled; unknown effects are not success. Prefer retry_work(paths) for a routine allowed-file correction. Wait for prior execution to end and reconcile its effects before cancellation or a materially corrected replacement with delegate_work; deliberately preserve saved work and plan affected dependencies; cancellation does not satisfy dependents. Do not replace unchanged failing work to reset retry, token or takeover limits. To keep the same Task but replace its stalled subagent, use retry_work(profileId) with a profile of another model.", inputSchema: { workItemId: id, expectedVersion: z.number().int().nonnegative(), reason: text, effectsReconciled: z.boolean() } },
   };
   const { expectedVersion, summary, criteria, artifacts } = schema.submit_stage.inputSchema;
+  schema.delegate_work.inputSchema.startPlanning = z.object({
+    goal: z.string().min(1).max(600), guardrails: z.array(z.string().min(1).max(160)).max(8).optional(),
+  }).strict().optional().describe("New One shot only. Draft the goal and start one independent private design Task on phase-0 before drawing. No implementation or approval. Add phases with plan_edit afterwards.");
   schema.delegate_work.inputSchema.submitPlanning = z.object({ expectedVersion, summary, criteria, artifacts: artifacts.unwrap() })
     .strict().optional().describe("One shot only. For a private projectOutput implementation or independent private implementations in the same phase without dependencies, include verified Phase 0 evidence here instead of calling submit_stage separately. stageId targets the next phase. Wait for saved planning artifacts first.");
   schema.forward_to_project = {

@@ -8,6 +8,8 @@ import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../
 /** Only an exact, fully delivered map may be reused in the same live Task attempt. */
 export interface SourceBriefDelivery {
   readonly held?: boolean;
+  /** Last complete map in this same retained attempt, never recovered from disk. */
+  readonly previous?: NonNullable<ManagedWorkTaskContext["projectBaseline"]>["sourceKnowledge"];
   /** Ephemeral output for this render only. Never attach to a Task or its recovery packet. */
   readonly receipt?: { complete: boolean };
 }
@@ -214,6 +216,21 @@ export function taskReplyContinuity(task: ManagedWorkTaskContext, contextByteLim
     if (sourceBrief?.held) {
       const held = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: { unchanged: true } };
       if (escapedBytes(held) <= contextByteLimit) return held;
+    }
+    // Preserve the current order and coverage. A changed symbol, limitation,
+    // import or digest forces a full row even when the path stays the same.
+    const previous = sourceBrief?.previous;
+    if (previous && previous.scope === sourceKnowledge.scope && !sourceBrief.receipt) {
+      const prior = new Map(previous.modules.map(row => [row.path, row]));
+      const modules = sourceKnowledge.modules.map(row => equalJson(prior.get(row.path), row)
+        ? { path: row.path, unchanged: true } : row);
+      const compact = { ...sourceKnowledge, modules,
+        reuse: "Keep unchanged rows by exact path from the last map. Replace all other rows. Drop absent paths." };
+      if (prior.size === previous.modules.length && new Set(modules.map(row => row.path)).size === modules.length &&
+          escapedBytes(compact) < escapedBytes(sourceKnowledge)) {
+        const update = { ...versioned, selectedMemoryHeads: heads, sourceKnowledge: compact };
+        if (escapedBytes(update) <= contextByteLimit) return update;
+      }
     }
     const hints = fitSourceBrief(sourceKnowledge, value =>
       escapedBytes({ ...versioned, selectedMemoryHeads: heads, sourceKnowledge: value }) <= contextByteLimit);

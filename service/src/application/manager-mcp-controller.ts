@@ -648,10 +648,15 @@ export class ManagerMcpController {
         throw managerToolFailure("MANAGER_TOOL_STAGE_NOT_ACTIVE", 409);
       }
       if (command === "plan_edit") {
+        if (args.openDesign !== undefined && (args.openDesign !== true || !opening || mode !== "oneShot" ||
+            !Array.isArray(args.ops) || args.ops.length !== 1 || args.ops[0]?.op !== "setGoal")) {
+          throw managerToolFailure("MANAGER_TOOL_STAGE_NOT_ACTIVE", 409);
+        }
         const result = await plans.edit(planAuthority, { expectedVersion: args.expectedVersion, ops, idempotencyKey: sourceId });
         const planning = mode && result.state.stages.find(stage => stage.id === PLANNING_STAGE_ID &&
           projectPlanStageStatus(result.state, stage.id) === "active");
         return { status: "recorded", action: result.action, plan: planSummary(result.state, items, mode),
+          ...(args.openDesign === true && planning && !planning.explicitReview ? { designOpening: true } : {}),
           ...(planning ? { planning: { stageId: planning.id, gate: planning.gate, explicitReview: !!planning.explicitReview,
             doneWhen: visibleCriteria(planning, mode) } } : {}),
           ...(result.state.acceptedAt === undefined ? { attention: "Phase 0 is active. Follow the current journey mode and submit_stage(phase-0) when the plan is ready." } : {}) };
@@ -912,7 +917,7 @@ export class ManagerMcpController {
    */
   async #assertPlanTarget(authority: ManagerGitUpstreamAuthority, projectId: string, items: readonly ProjectJiraWorkListItem[],
     decision: { readonly stageId?: string; readonly fixOf?: string; readonly features: readonly { readonly planTaskId?: string }[] },
-    openingPlanVersion?: unknown): Promise<boolean> {
+    openingPlanVersion?: unknown, designPlanVersion?: unknown): Promise<boolean> {
     const plan = await this.#plans().read(authority.tenantId, projectId);
     /** Refuses the delegation and records which phase rule refused it. */
     const refuse = (code: string, statusCode: number, rounds?: number): never => {
@@ -921,6 +926,13 @@ export class ManagerMcpController {
       throw managerToolFailure(code, statusCode);
     };
     if (plan === undefined) return refuse("MANAGER_TOOL_STAGE_NOT_FOUND", 404);
+    // A goal receipt cannot authorize a new start after a competing edit or mode change.
+    if (designPlanVersion !== undefined && (designPlanVersion !== 1 || plan.version !== designPlanVersion ||
+        plan.acceptedAt !== undefined || decision.stageId !== PLANNING_STAGE_ID ||
+        plan.stages.find(stage => stage.id === PLANNING_STAGE_ID)?.explicitReview ||
+        projectPlanWaitingOnYou(plan, items).length || await this.dependencies.readPhaseMode(projectId) !== "oneShot")) {
+      return refuse("MANAGER_TOOL_STAGE_NOT_ACTIVE", 409);
+    }
     // The two commands may straddle a plan edit, a mode change or a new human hold.
     if (openingPlanVersion !== undefined && (plan.version !== openingPlanVersion ||
         !plan.stages.find(stage => stage.id === PLANNING_STAGE_ID)?.completion?.byDefault ||
@@ -1073,11 +1085,21 @@ export class ManagerMcpController {
         const context = await this.dependencies.delegationContext(project.id, decision.stageId !== undefined || fixes !== undefined);
         const repository = context.projectRepository;
         const authored = (args.assignments as unknown[]).map(managerToolObject);
+        if (args.designPlanVersion !== undefined) {
+          const item = authored[0];
+          if (decision.stageId !== PLANNING_STAGE_ID || args.openingPlanVersion !== undefined ||
+              fixes !== undefined || replaces !== undefined || authored.length !== 1 || item?.kind !== "design" ||
+              item.artifactPolicy !== "projectOutput" || (item.action ?? "work") !== "work" || item.publishToProject ||
+              item.historyPolicy === "rewrite" || item.reviewedAssets || item.planTaskId ||
+              [item.dependsOn, item.taskDependencyWorkItemIds].some(ids => ids !== undefined && (!Array.isArray(ids) || ids.length))) {
+            throw managerToolFailure("MANAGER_TOOL_HANDOFF_INVALID", 400);
+          }
+        }
         assertAgentAssignments(decision, project.team);
         // ADR-357: profiles left idle while one got several Tasks that start together; the Tasks are filed as asked.
         idleProfiles = idleProfilesPassedOver(project.team, decision.features, activeTasksByProfile(context.jira.items));
         if (fixes !== undefined) decision = fixDecision(decision, context.jira.items, fixes);
-        if (decision.stageId !== undefined && await this.#assertPlanTarget(authority, project.id, context.jira.items, decision, args.openingPlanVersion)) {
+        if (decision.stageId !== undefined && await this.#assertPlanTarget(authority, project.id, context.jira.items, decision, args.openingPlanVersion, args.designPlanVersion)) {
           decision = { ...decision, continuesRound: true };
         }
         // ADR-290: the request's writing Tasks share one checkout, whoever does them.

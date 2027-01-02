@@ -230,6 +230,8 @@ export async function verifyContract() {
       const standalone = overviewPrompt(managed);
       assert.match(standalone, /sourceAtSetup is historical.*delegate_work resolves the live base/u);
       assert.match(standalone, /ONE implementation Task.*projectOutput after planning.*inspected exports.*playtest/u);
+      assert.match(standalone, /separately usable asset.*startPlanning.*phase-0.*kind:design.*Wait for its verified files/u);
+      assert.doesNotMatch(overviewPrompt({ ...managed, journeyMode: "guided" }), /startPlanning/u);
       assert.match(standalone, /planning\.doneWhen.*unless state changed.*confirmed advancement/u);
       assert.match(standalone, /plan_edit and diagram_write in parallel.*first tool batch.*design_write when ready.*Never hold the plan/u);
       assert.match(standalone, /screenshots.*screen ids in design_write.*Inspect the returned images before handoff.*missing images without repeating/u);

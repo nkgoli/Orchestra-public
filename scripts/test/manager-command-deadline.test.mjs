@@ -32,6 +32,39 @@ function options(clock, extra = {}) {
     now: clock.now, schedule: clock.schedule, unschedule: clock.unschedule, ...extra };
 }
 
+test("An early asset assignment needs its own confirmed One shot goal receipt", async () => {
+  const assignment = { kind: "design", artifactPolicy: "projectOutput", acceptanceCriteria: ["One tree"] };
+  const work = { requestId: "tree", stageId: "phase-0", startPlanning: { goal: "Grow a garden" }, assignments: [assignment] };
+  const draft = { status: "recorded", action: "created", plan: { version: 1, accepted: false },
+    designOpening: true, planning: { stageId: "phase-0", explicitReview: false } };
+  const calls = [];
+  const run = async (receipt, args = work) => {
+    calls.length = 0;
+    return decode(await managerCommandRequest("delegate_work", args, options(fakeClock(), { fetchImpl: async (url, { body }) => {
+      calls.push({ command: url.pathname.split("/").at(-1), ...JSON.parse(body) });
+      if (!receipt) throw new Error("lost");
+      return Response.json(calls.length === 1 ? receipt : { status: "committed" });
+    } })));
+  };
+  const result = await run(draft);
+  assert.deepEqual(calls.map(c => c.command), ["plan_edit", "delegate_work"]);
+  assert.equal(calls[0].requestId, result.planningReceipt.requestId);
+  assert.deepEqual(calls[0].arguments, { expectedVersion: 0, openDesign: true, ops: [{ op: "setGoal", goal: "Grow a garden" }] });
+  assert.equal(calls[1].requestId, "tree");
+  assert.deepEqual(calls[1].arguments, { stageId: "phase-0", assignments: [assignment], designPlanVersion: 1 });
+  for (const receipt of [null, { ...draft, designOpening: false }, { ...draft, status: "unknown" },
+    { ...draft, plan: { version: 2 } }, { ...draft, planning: { stageId: "phase-0", explicitReview: true } }]) {
+    assert.equal((await run(receipt)).delegation, "notDispatched");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].requestId, result.planningReceipt.requestId);
+  }
+  for (const invalid of [{ kind: "implementation" }, { dependsOn: ["another"] }, { action: "publishPreview" },
+    { publishToProject: true }, { artifactPolicy: "workspaceChanges" }, { acceptanceCriteria: "stage.doneWhen" }]) {
+    assert.equal((await run(draft, { ...work, assignments: [{ ...assignment, ...invalid }] })).status, "rejected");
+    assert.equal(calls.length, 0);
+  }
+});
+
 /** A private opening has two ordinary effect receipts even when the model makes one call. */
 test("One shot chains the authored assignment only to a confirmed automatic planning receipt", async () => {
   const work = { requestId: "handoff", stageId: "build", title: "Private build",

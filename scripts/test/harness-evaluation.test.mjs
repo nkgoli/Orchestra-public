@@ -461,6 +461,13 @@ test("efficiency excludes old activity, counts decisions before admission and pr
   const moments = measureEfficiency(slots, 20, usage, reports).start;
   assert.equal(moments.toSlotMs, 10);
   assert.equal(moments.toImplementationMs, 60);
+  assert.equal(moments.lastDesignBeforeImplementationMs, null);
+  const overlapping = measureEfficiency([slots[1], event(40, "MANAGER_MCP_CALL_COMPLETED", "design_write"),
+    event(55, "MANAGER_MCP_CALL_COMPLETED", "design_screen_edit"), event(60, "MANAGER_MCP_CALL_REJECTED", "design_write"),
+    slots[3], event(88, "MANAGER_MCP_CALL_COMPLETED", "design_write")], 20, usage, reports).start;
+  assert.equal(overlapping.lastDesignMs, null);
+  assert.equal(overlapping.lastDesignBeforeImplementationMs, 35);
+  assert.equal(overlapping.toImplementationMs, 60);
   assert.equal(measureEfficiency(slots.slice(0, 3), 20, usage, reports).start.toImplementationMs, null);
   assert.deepEqual(data.mcp, { calls: 2, totalMs: 12_110, slowCalls: 1, longestMs: 12_000 });
   assert.equal(data.usage.totalTokens, 127);

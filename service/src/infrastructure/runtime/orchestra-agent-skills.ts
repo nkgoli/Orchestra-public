@@ -153,7 +153,8 @@ in this same Task before you submit. No separate test Task is needed unless your
    cannot open, report the blocker. Screenshots and local test servers cannot replace the playable build.
    For isolated self-checks, publish your build as this Task's own Preview with \`--task\`, such as
    \`orchestra-agent preview publish-static --task --root output\` (or \`publish --task\` for a Node app),
-   then get its link with \`orchestra-agent preview target --task --session-generation N\`. Each Task has
+   adding \`--target\` to wait for the link in the same command. For an existing generation use
+   \`orchestra-agent preview target --task --session-generation N\`. Each Task has
    its own, so other Tasks testing at the same time never replace yours, and it never changes the
    project's Preview. It stops when this attempt ends. Target waits for readiness, so avoid polling in
    a loop. Reuse that generation while the build is unchanged. If you need a local server instead,

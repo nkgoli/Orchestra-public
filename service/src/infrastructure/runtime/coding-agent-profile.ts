@@ -220,8 +220,8 @@ const BRIDGE_PUBLICATION_COMMANDS = [
 
 /** ADR-482: a Task's own Preview for testing its build; it never changes the project's Preview. */
 const BRIDGE_TASK_PREVIEW_COMMANDS = [
-  "orchestra-agent preview publish-static --task --root output[/<subdirectory>] [--entry-point <html-filename>]",
-  "orchestra-agent preview publish --task --package-root output[/<subdirectory>] --package-script <script> --readiness-path /",
+  "orchestra-agent preview publish-static --task --root output[/<subdirectory>] [--entry-point <html-filename>] [--target]",
+  "orchestra-agent preview publish --task --package-root output[/<subdirectory>] --package-script <script> --readiness-path / [--target]",
 ] as const;
 
 /** CLI coordinates and unique Task guidance; native MCP schemas own tool arguments. */
@@ -750,7 +750,7 @@ function taskStandingLines(runtimeName: string, taskContext: ManagedWorkTaskCont
               ? executionContract?.git !== undefined
                 ? "This Git Task reports its observed committed result and the required self-check evidence. Verification, an explicit push or already-applied work may leave an unchanged tree. Populate output/ only when the objective requires a managed Preview deliverable."
                 : "This Task must leave a reviewable workspace change; it does not need to populate output/ unless its objective also requires a managed Preview deliverable."
-              : "Never stage or commit output/. Submit files and checks without repositoryChanges. Reuse Task Preview. Run orchestra-agent preview target --task --session-generation N once to wait for readiness.",
+              : "Never stage or commit output/. Submit files and checks without repositoryChanges. Use --task --target or run orchestra-agent preview target --task --session-generation N once to wait for readiness.",
         ]
       : []),
     ...(action === "publishPreview"

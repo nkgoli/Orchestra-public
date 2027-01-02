@@ -2136,7 +2136,8 @@ export class LocalCodingAgentWorkExecutor
       (this.#persistentSession?.sessionId ?? this.#sessionId) !== undefined;
     // Compare freshly observed hints, including module digests. A partial or detached map is never a baseline.
     const sourceKnowledge = effectiveTaskContext.projectBaseline?.sourceKnowledge;
-    const sourceHeld = sourceKnowledge !== undefined && isDeepStrictEqual(heldRules?.sourceKnowledge, sourceKnowledge);
+    const previousMap = input.recovery === undefined ? heldRules?.sourceKnowledge : undefined;
+    const sourceHeld = sourceKnowledge !== undefined && isDeepStrictEqual(previousMap, sourceKnowledge);
     const sourceReceipt = { complete: false };
     const promptInput: Parameters<CodingAgentProfile["buildTaskPrompt"]>[0] = {
       ...(sourceKnowledge && { sourceBrief: { receipt: sourceReceipt } }),
@@ -2158,8 +2159,8 @@ export class LocalCodingAgentWorkExecutor
       isDeepStrictEqual(heldRules.linkedTaskHandoff, effectiveTaskContext.projectBaseline?.linkedTaskHandoff);
     // A settings edit can arrive between two answers in one attempt. Repeat the rules once on change.
     const answerRulesHeld = heldRules?.answerRules === true && isDeepStrictEqual(heldRules.engineering, effectiveTaskContext.engineering);
-    const heldAnswerPrompt = input.managerResponse === undefined || (!answerRulesHeld && !linkedHandoffHeld && !sourceHeld) ? undefined
-      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld, linkedHandoffHeld, sourceBrief: { held: sourceHeld } });
+    const heldAnswerPrompt = input.managerResponse === undefined || (!answerRulesHeld && !linkedHandoffHeld && !previousMap) ? undefined
+      : this.#options.profile.buildTaskPrompt({ ...promptInput, answerRulesHeld, linkedHandoffHeld, sourceBrief: { held: sourceHeld, previous: previousMap } });
     // ADR-266/394: a retained conversation already holds the Task instructions, so a retry repeats only what changed since the
     // previous attempt's prompt. That attempt is the baseline only when its prompt reached the provider, which then showed activity.
     const deltaBaseline = providerConversation.attemptId !== assignment.attemptId && input.managerResponse === undefined &&
@@ -2989,6 +2990,39 @@ if (entity === "jira" && command === "show") {
 if (entity === "preview") {
   // ADR-482: --task addresses this Task's own Preview instead of the project's.
   const taskScope = args.includes("--task");
+  const withTarget = args.includes("--target");
+  if (withTarget && (!taskScope || !["publish", "publish-static"].includes(command))) {
+    fail("--target requires publish or publish-static with --task.", 2);
+  }
+  async function readTarget(sessionGeneration) {
+    const target = new URL("/agent/v1/delivery-preview/target", base);
+    target.searchParams.set("sessionGeneration", String(sessionGeneration));
+    if (taskScope) target.searchParams.set("scope", "task");
+    return fetch(target, { headers, cache: "no-store" });
+  }
+  // Publishing and waiting are separate operations. Never repeat a publication
+  // or follow another generation if a target expires while waiting.
+  async function publicationResult(response) {
+    const published = await response.json();
+    if (!withTarget) complete(JSON.stringify(published) + "\n");
+    const generation = published.sessionGeneration;
+    if (!Number.isSafeInteger(generation) || generation < 1) {
+      fail("Preview publication accepted without a generation. Inspect --task before any further action.", 1);
+    }
+    if (["ready", "starting", "preparing", "probing"].includes(published.state)) {
+      try {
+        const lookup = await readTarget(generation);
+        const result = lookup.ok && await lookup.json();
+        if (result.scope === "task" && result.sessionGeneration === generation &&
+            result.outputRevision && result.targetUrl && result.protocol === "playwright-mcp" &&
+            (!published.descriptor?.outputRevision || result.outputRevision === published.descriptor.outputRevision)) {
+          complete(JSON.stringify(result) + "\n");
+        }
+      } catch { /* The publication is known even when target delivery is uncertain. */ }
+    }
+    fail("Preview publication accepted. Target unavailable for Task generation " + generation +
+      ". Inspect --task and check the generation before retrying only the target lookup.", 1);
+  }
   if (command === "inspect") {
     const inspected = new URL("/agent/v1/delivery-preview", base);
     if (taskScope) inspected.searchParams.set("scope", "task");
@@ -3000,11 +3034,7 @@ if (entity === "preview") {
     complete(JSON.stringify(await response.json(), null, 2) + "\n");
   }
   if (command === "target") {
-    const sessionGeneration = positiveInteger("--session-generation");
-    const target = new URL("/agent/v1/delivery-preview/target", base);
-    target.searchParams.set("sessionGeneration", String(sessionGeneration));
-    if (taskScope) target.searchParams.set("scope", "task");
-    const response = await fetch(target, { headers, cache: "no-store" });
+    const response = await readTarget(positiveInteger("--session-generation"));
     if (!response.ok) fail("Preview target lookup failed: " + await responseFailure(response), 1);
     complete(JSON.stringify(await response.json(), null, 2) + "\n");
   }
@@ -3023,7 +3053,7 @@ if (entity === "preview") {
       }, ...(taskScope ? { scope: "task" } : {}) }),
     });
     if (!response.ok) fail("Static preview publication failed: HTTP " + response.status, 1);
-    complete(JSON.stringify(await response.json()) + "\n");
+    await publicationResult(response);
   }
   if (command !== "publish") fail("Usage: orchestra-agent preview <inspect|target|publish-static|publish> ...", 2);
   const packageScript = option("--package-script");
@@ -3042,7 +3072,7 @@ if (entity === "preview") {
     }, ...(taskScope ? { scope: "task" } : {}) }),
   });
   if (!response.ok) fail("Preview publication failed: HTTP " + response.status, 1);
-  complete(JSON.stringify(await response.json()) + "\n");
+  await publicationResult(response);
 }
 if (entity !== "task") fail("Usage: orchestra-agent <jira|task|preview> ...", 2);
 if (command === "show") {

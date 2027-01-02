@@ -290,6 +290,17 @@ test("design latency separates initial planning overlap from the interval before
   after[2].efficiency.start.lastDesignMs = 37_000;
   assert.deepEqual(design().afterDesignMs.candidate, { count: 0, eligible: 3 });
   assert.equal(design().lastSaveMs.savingsPercent, null);
+  for (const row of after) {
+    row.efficiency.start.toSlotMs = 9_000;
+    row.efficiency.start.lastDesignBeforeImplementationMs = 26_000;
+    row.efficiency.manager.mapMs = 16_000;
+  }
+  assert.equal(design().lastSaveMs.candidate.median, 26_000);
+  assert.equal(design().afterPlanAndMapMs.candidate.median, 10_000);
+  assert.equal(design().afterDesignMs.candidate.median, 10_000);
+  after[0].efficiency.start.lastDesignBeforeImplementationMs = 37_000;
+  after[1].efficiency.start.lastDesignBeforeImplementationMs = null;
+  assert.equal(design().afterDesignMs.candidate.count, 1);
 });
 
 test("browser transport samples separate volume, latency and slow calls across matched deliveries", async () => {

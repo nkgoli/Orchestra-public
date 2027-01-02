@@ -8,7 +8,7 @@ import type { CodingAgentResolvedTaskContext, ManagedWorkTaskContext } from "../
 /** The environment variable that names a Task's groups for its runtime host and MCP server. */
 export const TASK_TOOL_GROUPS_ENV = "ORCHESTRA_AGENT_TASK_TOOLS";
 
-export type TaskToolGroup = "design" | "research" | "deliberation" | "collaboration" | "image" | "review" | "selfcheck";
+export type TaskToolGroup = "design" | "sharedhtml" | "research" | "deliberation" | "collaboration" | "image" | "review" | "selfcheck";
 
 /**
  * The groups this Task needs: design writes for a design Task or one whose words cite a design (Designs/<name>), the research
@@ -23,6 +23,10 @@ export function taskToolGroups(task: ManagedWorkTaskContext, resolved?: CodingAg
     || projectDesignCitations(words).length > 0;
   return [
     ...(design ? ["design" as const] : []),
+    // A citation enables the authoring tools too. Keep them available, but let
+    // implementation Tasks read repeated screen markup once per response.
+    ...(design && task.scope.workKind === "implementation" && task.managerTask?.kind !== "design"
+      ? ["sharedhtml" as const] : []),
     ...(task.research !== undefined || contracts.some((contract) => contract?.research !== undefined) ? ["research" as const] : []),
     ...(contracts.some((contract) => contract?.deliberation !== undefined) ? ["deliberation" as const] : []),
     ...(contracts.some((contract) => contract?.deliberation?.technicalCollaboration === true) ? ["collaboration" as const] : []),

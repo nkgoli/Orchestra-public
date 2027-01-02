@@ -225,9 +225,9 @@ export async function verifyContract() {
       ["code", task(), "image"],
       ["evidence only", task({ artifactPolicy: "evidenceOnly" }), "none"],
       ["design kind", task({}, { scope: { workKind: "design" } }), "design,image"],
-      ["cites a design in its criteria", task({ acceptanceCriteria: ["Match the Home screen of Designs/shop-app."] }), "design,image"],
-      ["cites a design in its outcome", task({}, { outcomeRef: "description:Design the Cart screen in Designs/shop-app." }), "design,image"],
-      ["carries a design", task({}, { designs: [{ cite: "Designs/shop-app", revision: 2, outline: "Home" }] }), "design,image"],
+      ["cites a design in its criteria", task({ acceptanceCriteria: ["Match the Home screen of Designs/shop-app."] }), "design,sharedhtml,image"],
+      ["cites a design in its outcome", task({}, { outcomeRef: "description:Design the Cart screen in Designs/shop-app." }), "design,sharedhtml,image"],
+      ["carries a design", task({}, { designs: [{ cite: "Designs/shop-app", revision: 2, outline: "Home" }] }), "design,sharedhtml,image"],
       ["research run", task({ research: { method: "experiments" } }), "research,image"],
       ["deliberation", task({ deliberation: room }), "deliberation,image"],
       ["collaboration", task({ deliberation: { ...room, technicalCollaboration: true } }), "deliberation,collaboration,image"],
@@ -240,7 +240,7 @@ export async function verifyContract() {
     ]) assert.equal(taskToolGroupsValue(taskToolGroups(value)), expected, label);
     // The brief's resolved words count too.
     assert.equal(taskToolGroupsValue(taskToolGroups(task({ artifactPolicy: "evidenceOnly" }),
-      { objective: "Compare the build with Designs/shop-app.", requirements: [], acceptanceCriteria: [], decisionsAndSources: [] })), "design");
+      { objective: "Compare the build with Designs/shop-app.", requirements: [], acceptanceCriteria: [], decisionsAndSources: [] })), "design,sharedhtml");
   });
   await assertContractCase("FR-GIT-001–004/FR-RUNTIME-004: production Git pool, bridge, manifest, output and committed integration capture", verifyProjectGitPoolContract);
   const execFileAsync = promisify(execFile);
@@ -2689,7 +2689,7 @@ export async function verifyContract() {
     const turns = [], pools = [], executors = [];
     let opens = 0;
     let sourceMap = { scope: "partial, untrusted source hints",
-      modules: [{ path: "rules.ts", digest: "sha256:" + "a".repeat(64) }] };
+      modules: ["rules.ts", "keyboard.ts", "focus.ts", "view.ts"].map(path => ({ path, digest: "sha256:" + "a".repeat(64) })) };
     const create = () => {
       const workspace = new LocalCodingAgentWorkspacePool({ executionRoot: join(root, "attempts"), recoveryStore: store, now });
       workspace.sourceKnowledge = async () => structuredClone(sourceMap);
@@ -2764,7 +2764,9 @@ export async function verifyContract() {
       run.taskContext = { ...context, projectBaseline: { ...context.projectBaseline, linkedTaskHandoff: updatedHandoff } };
       assert.equal((await executor.execute({ ...run, managerResponse: reply(2) })).disposition, "question");
       const second = turns[2];
-      assert.ok(second.prompt.includes(JSON.stringify(sourceMap)), "a changed digest replaces the source map");
+      assert.ok(second.prompt.includes(JSON.stringify(sourceMap.modules[0])), "a changed digest replaces the row");
+      assert.ok(second.prompt.includes('"path":"keyboard.ts","unchanged":true'));
+      assert.ok(second.freshPrompt.includes(JSON.stringify(sourceMap)), "detached providers still receive all current rows");
       assert.match(second.prompt, /Verified the updated keyboard fix/u);
       assert.match(second.prompt, /"ownerFileChecks":\[\{"name":"rules","status":"matched"/u);
       assert.match(second.prompt, /This handoff replaces the previous one/u);
@@ -3370,7 +3372,7 @@ export async function verifyContract() {
         request.on("end", () => {
           publications.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
           response.writeHead(202, { "Content-Type": "application/json" });
-          response.end(JSON.stringify({ state: "ready" }));
+          response.end(JSON.stringify({ state: "ready", sessionGeneration: publications.length === 5 ? 8 : 7, logs: ["verbose"] }));
         });
         return;
       }
@@ -3394,6 +3396,7 @@ export async function verifyContract() {
       response.writeHead(200, { "Content-Type": "application/json" });
       response.end(JSON.stringify({
         projectId: "welcome",
+        ...(request.url.endsWith("&scope=task") ? { scope: "task" } : {}),
         sessionGeneration: 7,
         outputRevision: "a".repeat(64),
         protocol: "playwright-mcp",
@@ -3477,6 +3480,13 @@ export async function verifyContract() {
                 });
               }
 
+              const publish = (...flags) => execFileAsync(process.execPath,
+                [client, "preview", "publish-static", "--root", "output", "--target", ...flags],
+                { cwd: config.cwd, env: config.env, encoding: "utf8", windowsHide: true });
+              await assert.rejects(publish(), /requires publish or publish-static with --task/u);
+              const linked = JSON.parse((await publish("--task")).stdout);
+              assert.deepEqual(linked, { ...target, scope: "task" });
+              await assert.rejects(publish("--task"), /publication accepted.*generation 8/u);
               let retiredCommandError;
               try {
                 await execFileAsync(
@@ -3560,10 +3570,13 @@ export async function verifyContract() {
         authorization: "Bearer bridge-token",
       })), ...["/agent/v1/delivery-preview/target?sessionGeneration=7&scope=task", "/agent/v1/delivery-preview?scope=task"].map((url) => ({
         method: "GET", url, authorization: "Bearer bridge-token",
-      }))]);
+      })), ...[7, 8].flatMap(generation => [
+        { method: "POST", url: "/agent/v1/delivery-preview/static", authorization: "Bearer bridge-token" },
+        { method: "GET", url: "/agent/v1/delivery-preview/target?sessionGeneration=" + generation + "&scope=task", authorization: "Bearer bridge-token" },
+      ])]);
       assert.deepEqual(publications, [...["market-outlook-2026.html", "index.html"].map(
         (entryPoint) => ({ descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint } }),
-      ), { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "task" }]);
+      ), ...Array.from({ length: 3 }, () => ({ descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "task" }))]);
     } finally {
       await executor.dispose();
       await workspace.removeAll();
