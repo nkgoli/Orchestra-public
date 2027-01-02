@@ -23,7 +23,7 @@ import type {
   OperationalDiagnosticsPort,
   StaticWebDeliveryPreviewDeclaration,
 } from "../../ports/index.js";
-import { DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
+import { DEFAULT_ADJUSTABLE_LIMITS, isFeatureCheckout, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
 
 const MAX_FILES = 512;
 const MAX_LOGS = 200;
@@ -67,7 +67,8 @@ interface ActiveSession {
   readonly outputRevision: string;
   readonly descriptor: DeliveryPreviewDescriptor;
   readonly files: readonly string[];
-  readonly server: Server;
+  readonly staticRoot?: string;
+  readonly releaseListener: () => Promise<void>;
   readonly port: number;
   readonly nodeRuntime?: NodeWebPreviewRuntimeSession;
 }
@@ -116,6 +117,12 @@ export class DeliveryPreviewSupervisor
   readonly #currentGenerations = new Map<string, number>();
   /** Running sessions by scope key. */
   readonly #sessions = new Map<string, ActiveSession>();
+  // Loopback ports share browser cookies. Recycle names across ended attempts
+  // so long projects cannot fill the cookie header with stale grants.
+  readonly #featureCookies = new Set<string>();
+  readonly #featureListeners = new Map<string, {
+    readonly grants: Map<string, string>; readonly server: Server; readonly port: Promise<number>;
+  }>();
   /** ADR-482: every Task scope with state here, so an ended attempt's or deleted project's Task Previews are forgotten. */
   readonly #tasks = new Map<string, PreviewScope>();
   /** ADR-482: the most recent ended attempts; attempt ids are never reused. */
@@ -336,7 +343,9 @@ export class DeliveryPreviewSupervisor
         prior.state === "ready" && running !== undefined &&
         review === undefined && running.review === undefined &&
         running.verifiedRevision === verifiedRevision && running.outputRevision === outputRevision &&
-        running.descriptor.kind === "staticWeb" &&
+        running.staticRoot === root && running.descriptor.kind === "staticWeb" &&
+        running.scope.task?.featureBuild?.sharedCheckout === scope.task?.featureBuild?.sharedCheckout &&
+        running.scope.task?.featureBuild?.revision === scope.task?.featureBuild?.revision &&
         running.descriptor.entryPoint === selected.entryPoint
       ) {
         this.#currentGenerations.set(scope.key, running.generation);
@@ -363,24 +372,7 @@ export class DeliveryPreviewSupervisor
       });
 
       const capability = randomBytes(24).toString("base64url");
-      // Cookies share a host across loopback ports. Reuse one name per project across reloads,
-      // but keep the random capability distinct for every new session.
-      const cookieName = scope.task ? "orchestra_preview" :
-        "orchestra_preview_" + createHash("sha256").update(scope.projectId).digest("hex").slice(0, 16);
-      const server = createServer((request, response) => {
-        void servePreviewRequest({
-          cookieName,
-          requestUrl: request.url,
-          method: request.method,
-          cookie: request.headers.cookie,
-          response,
-          root,
-          entryPoint: selected.entryPoint,
-          capability,
-          maxAssetBytes: limitAmount(this.#options.limits ?? DEFAULT_ADJUSTABLE_LIMITS, "previewAssetMegabytes"),
-        });
-      });
-      const port = await listen(server);
+      const { port, releaseListener } = await this.#staticListener(scope, root, selected.entryPoint, outputRevision, capability);
       const startedSession: ActiveSession = {
         ...(review === undefined ? {} : { review }),
         ...(verifiedRevision && { verifiedRevision }),
@@ -390,12 +382,13 @@ export class DeliveryPreviewSupervisor
         outputRevision,
         descriptor,
         files,
-        server,
+        staticRoot: root,
+        releaseListener,
         port,
       };
       session = startedSession;
       if (!this.#isCurrent(scope.key, generation)) {
-        await closeServer(server);
+        await releaseListener();
         return this.#observe(scope);
       }
       this.#sessions.set(scope.key, startedSession);
@@ -439,7 +432,7 @@ export class DeliveryPreviewSupervisor
       if (session !== undefined && this.#sessions.get(scope.key) === session) {
         await this.#stopSession(scope.key, "The failed preview session was stopped.");
       } else if (session !== undefined) {
-        await closeServer(session.server).catch(() => undefined);
+        await session.releaseListener().catch(() => undefined);
       }
       if (!this.#isCurrent(scope.key, generation)) {
         return this.#observe(scope);
@@ -571,7 +564,7 @@ export class DeliveryPreviewSupervisor
         outputRevision,
         descriptor,
         files,
-        server,
+        releaseListener: () => closeServer(server),
         port,
         nodeRuntime: runtimeSession,
       };
@@ -654,7 +647,7 @@ export class DeliveryPreviewSupervisor
         await this.#stopSession(scope.key, "The failed preview session was stopped.");
       } else {
         if (session !== undefined) {
-          await closeServer(session.server).catch(() => undefined);
+          await session.releaseListener().catch(() => undefined);
         }
         await runtimeSession?.stop().catch(() => undefined);
       }
@@ -768,7 +761,52 @@ export class DeliveryPreviewSupervisor
     });
   }
 
-  /** Static projects and Task attempts own independent listeners. Only project Node runtimes share a slot. */
+  /** Use one dev server for identical, sealed static files. Each Task receives its
+   * own probe, grant and generation. Stateful Node processes never join this pool. */
+  async #staticListener(scope: PreviewScope, root: string, entryPoint: string, outputRevision: string, capability: string) {
+    const feature = scope.task?.featureBuild;
+    const key = feature && JSON.stringify([scope.projectId, feature.sharedCheckout, feature.revision, root, entryPoint, outputRevision]);
+    let cookieName = scope.task ? "orchestra_preview" :
+      "orchestra_preview_" + createHash("sha256").update(scope.projectId).digest("hex").slice(0, 16);
+    let listener = key === undefined ? undefined : this.#featureListeners.get(key);
+    if (!listener) {
+      const grants = new Map<string, string>();
+      const server = createServer((request, response) => {
+        // Never let another live cookie restore a revoked capability URL.
+        let path: string;
+        try { path = new URL(request.url ?? "/", "http://127.0.0.1").pathname; }
+        catch { return respond(response, 404, "Not found"); }
+        const token = path.startsWith(`/${PREVIEW_PATH_SEGMENT}/`) ? path.split("/")[2]
+          : [...grants].find(([value, name]) => hasCapabilityCookie(request.headers.cookie, value, name))?.[0];
+        const name = token && grants.get(token);
+        if (!name || !token) return respond(response, 404, "Not found");
+        void servePreviewRequest({ cookieName: name, requestUrl: request.url, method: request.method,
+          cookie: request.headers.cookie, response, root, entryPoint, capability: token,
+          maxAssetBytes: limitAmount(this.#options.limits ?? DEFAULT_ADJUSTABLE_LIMITS, "previewAssetMegabytes") });
+      });
+      listener = { grants, server, port: listen(server) };
+      // Install before awaiting listen so simultaneous owners join the same startup.
+      if (key !== undefined) this.#featureListeners.set(key, listener);
+    }
+    const current = listener;
+    if (feature) {
+      let slot = 0;
+      do { cookieName = "orchestra_preview_task_" + slot++; } while (this.#featureCookies.has(cookieName));
+      this.#featureCookies.add(cookieName);
+    }
+    current.grants.set(capability, cookieName);
+    const releaseListener = async () => {
+      if (!current.grants.delete(capability)) return;
+      if (feature) this.#featureCookies.delete(cookieName);
+      if (current.grants.size) return;
+      if (key !== undefined && this.#featureListeners.get(key) === current) this.#featureListeners.delete(key);
+      await closeServer(current.server);
+    };
+    try { return { port: await current.port, releaseListener }; }
+    catch (error) { await releaseListener(); throw error; }
+  }
+
+  /** Task grants have independent lifetimes. Only project Node runtimes share a slot. */
   async #stopReplaced(scope: PreviewScope, kind: DeliveryPreviewDescriptor["kind"]): Promise<void> {
     const message = "The previous preview session was replaced.";
     if (scope.task !== undefined || kind === "staticWeb") {
@@ -787,7 +825,7 @@ export class DeliveryPreviewSupervisor
     const active = this.#sessions.get(key);
     if (active === undefined) return;
     this.#sessions.delete(key);
-    await closeServer(active.server);
+    await active.releaseListener();
     await active.nodeRuntime?.stop().catch(() => undefined);
     if (active.review) await this.#disposeReview(active.scope, active.review.bundle);
     if (!this.#isCurrent(key, active.generation)) {
@@ -816,7 +854,7 @@ export class DeliveryPreviewSupervisor
       const session = this.#sessions.get(key);
       if (session === undefined) continue;
       this.#sessions.delete(key);
-      await closeServer(session.server).catch(() => undefined);
+      await session.releaseListener().catch(() => undefined);
       await session.nodeRuntime?.stop().catch(() => undefined);
     }
   }
@@ -944,7 +982,10 @@ function previewScope(projectId: string, task?: DeliveryPreviewTaskScope): Previ
   return {
     key: JSON.stringify([projectId, task.workItemId, task.attemptId]),
     projectId,
-    task: { workItemId: task.workItemId, attemptId: task.attemptId },
+    task: { workItemId: task.workItemId, attemptId: task.attemptId,
+      ...(task.featureBuild && (isFeatureCheckout(task.featureBuild.sharedCheckout) ||
+          /^request-[a-f0-9]{32}$/u.test(task.featureBuild.sharedCheckout)) && /^[a-f0-9]{64}$/u.test(task.featureBuild.revision)
+        ? { featureBuild: { ...task.featureBuild } } : {}) },
   };
 }
 

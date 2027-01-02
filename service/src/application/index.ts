@@ -453,6 +453,7 @@ export type {
   ProjectCorpusSearchProjection,
   ProjectCorpusServiceDependencies,
 } from "./project-corpus-service.js";
+export { FeatureBoard, featureBoardGroup } from "./feature-board.js";
 export { TaskCollaborationService, sameEndpoint, TECHNICAL_COLLABORATION_SCHEMA } from "./task-collaboration-service.js";
 export type { CollaborationScope, CollaborationEndpoint, TechnicalQuestion } from "./task-collaboration-service.js";
 export { projectTechnicalCollaboration } from "./technical-collaboration-projection.js";

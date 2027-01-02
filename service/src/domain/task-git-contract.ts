@@ -30,8 +30,13 @@ export interface TaskGitContract {
   readonly expectedTargetCommit?: string;
   /** ADR-284: repository-relative files or folders this Task owns while parallel writers run. */
   readonly ownedPaths?: readonly string[];
-  /** ADR-290: the request whose one shared checkout this Task works in. */
+  /** Shared feature or request identity. Physical membership still requires Git custody. */
   readonly sharedCheckout?: string;
+}
+
+/** True for a service-issued feature group. Older request groups remain request scoped. */
+export function isFeatureCheckout(value: string | undefined): value is string {
+  return value !== undefined && /^feature-[a-f0-9]{32}$/u.test(value);
 }
 
 export const MAX_OWNED_PATHS = 64;
@@ -44,9 +49,19 @@ export function isOwnedPath(value: unknown): value is string {
     value.replace(/\/$/u, "").split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
-/** ADR-284: whether two owned paths overlap: equal, or one contains the other. */
+/** Match a submitted Git path to a grant, retaining exact spelling and segment boundaries. */
+export function ownsRepositoryPath(ownedPaths: readonly string[], path: string): boolean {
+  return isOwnedPath(path) && ownedPaths.some(base => {
+    const root = base.replace(/\/$/u, "");
+    return path === root || path.startsWith(root + "/");
+  });
+}
+
+/** Conservatively detect intersecting writer claims even on case-insensitive volumes.
+ * Comparing aliases for exclusion must never broaden submission authority. */
 export function ownedPathsOverlap(left: string, right: string): boolean {
-  const a = left.replace(/\/$/u, ""), b = right.replace(/\/$/u, "");
+  const key = (path: string) => path.normalize().toUpperCase().split("/").map(part => part.replace(/[ .]+$/u, "")).join("/").replace(/\/$/u, "");
+  const a = key(left), b = key(right);
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 

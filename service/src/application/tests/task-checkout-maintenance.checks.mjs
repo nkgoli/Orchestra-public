@@ -1,6 +1,7 @@
 /** Retained checkout maintenance stays scheduled, bounded, fair, fenced and independent of agent work. */
 import assert from "node:assert/strict";
 import { TaskCheckoutMaintenance, validateTaskCheckoutMaintenanceGuards } from "../../../dist/application/task-checkout-maintenance.js";
+import { candidateTaskCheckouts } from "../../../dist/application/task-checkout-eligibility.js";
 import { assertContractCase } from "../../../../testkit/scenarios/contract-case.mjs";
 
 /** Deterministic injected clock; advancing a timer never waits on real time. */
@@ -44,6 +45,25 @@ function fixture(overrides = {}) {
 }
 
 export async function verifyContract() {
+  await assertContractCase("FR-GIT-001: automatic cleanup archives one physical feature workspace once, after its youngest Task ages out", async t => {
+    const sharedCheckout = "feature-" + "a".repeat(32);
+    const tasks = ["task:old", "task:new"].map((id, index) => ({
+      id, lifecycle: "CLOSED", resolutionGeneration: 1, executionContract: { git: { sharedCheckout } },
+      resolutions: [{ generation: 1, resolvedAt: index ? "2026-10-23T12:00:02Z" : "2026-10-20T10:00:00Z" }],
+    }));
+    const checkouts = [{ workspaceId: "shared", sharedCheckoutIds: [sharedCheckout], workItemIds: tasks.map(task => task.id) }];
+    const eligible = async (_project, cutoffISO) => candidateTaskCheckouts({ tasks, checkouts, attention: [], cutoffISO });
+    const f = fixture({ eligible, validate: async (project, id, cutoff) => {
+      if (!(await eligible(project, cutoff)).some(group => group.workspaceId === id)) throw new Error("TASK_CHECKOUT_ARCHIVE_NOT_ELIGIBLE");
+    } });
+    t.after(() => f.owner.close());
+    f.owner.start();
+    await f.pass();
+    assert.deepEqual(f.archived, []);
+    await f.pass();
+    assert.deepEqual(f.archived, [["p", "shared"]]);
+    assert.deepEqual(f.warnings, []);
+  });
   await assertContractCase("FR-GIT-001: a Settings cleanup pass stays on its requested project and still validates before archiving", async t => {
     const f = fixture({ projectIds: async () => ["first", "second"] });
     t.after(() => f.owner.close());

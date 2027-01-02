@@ -13,7 +13,7 @@ export type {
   RunFeedPosition,
 } from "./platform-event.js";
 export { parseChatroomContract, validChatroomParticipants, type ChatroomContract } from "./chatroom.js";
-export { parseTaskGitContract, validateTaskGitContract, isLocalGitBranchName, taskGitHasTarget, TaskGitContractError, isOwnedPath, ownedPathsOverlap, MAX_OWNED_PATHS, MAX_TASK_GIT_SOURCE_CANDIDATES, type TaskGitContract } from "./task-git-contract.js";
+export { parseTaskGitContract, validateTaskGitContract, isLocalGitBranchName, taskGitHasTarget, TaskGitContractError, isOwnedPath, ownedPathsOverlap, ownsRepositoryPath, isFeatureCheckout, MAX_OWNED_PATHS, MAX_TASK_GIT_SOURCE_CANDIDATES, type TaskGitContract } from "./task-git-contract.js";
 export * from "./project-git-upstream.js";
 
 export {

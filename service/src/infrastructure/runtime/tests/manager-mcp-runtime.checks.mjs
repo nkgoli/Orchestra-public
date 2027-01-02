@@ -1112,7 +1112,8 @@ export async function verifyContract() {
     // ADR-356: one way of working: subagents do the work; the Agent's own ID only without other profiles (the rescue is explained by the refusals).
     assert.match(MANAGER_MCP_INSTRUCTIONS, /You are the Agent; subagents do the work\. Assign each Task a subagent profile \(your ID only if there is none\); a new subagent runs it\./u);
     assert.doesNotMatch(MANAGER_MCP_INSTRUCTIONS, /conserveTokens|Conserve tokens/u);
-    // ADR-290: one checkout per request. ADR-385: results settle on submission; each request is reviewed once and fixed by one Task.
+    // Compatible requests may share the same physical checkout. Each request keeps its own review.
+    assert.match(delegateWork, /parallel writers disjoint paths across requests in a phase/u);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Tasks request a shared checkout; check actual membership/);
     assert.match(MANAGER_MCP_INSTRUCTIONS, /Results settle on submission: their changes merge and their Tasks close\./u);
     // ADR-397: the overview carries state; each field that asks for action has its standing rule here, once per session.

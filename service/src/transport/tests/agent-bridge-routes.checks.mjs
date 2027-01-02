@@ -1541,7 +1541,7 @@ export async function verifyContract() {
     const consultantTaskValidations = [];
     const taskBindings = [];
     const submissionOrder = [];
-    let humanContract;
+    let humanContract, featureCheckout;
     let previewProjection = {
       state: "ready",
       sessionGeneration: 2,
@@ -1606,6 +1606,7 @@ export async function verifyContract() {
           /** Returns the execution form of the bound Task packet. */ executionTask(subjectId) {
             const packet = this.task(subjectId);
             if (packet === null) throw new Error("AGENT_BRIDGE_NOT_FOUND");
+            if (featureCheckout) packet.task.executionContract = { git: { sharedCheckout: featureCheckout } };
             return packet;
           },
 
@@ -2114,6 +2115,17 @@ export async function verifyContract() {
       task: { workItemId: "work-item:1", attemptId: "attempt:1" },
     });
     assert.deepEqual(previewStagings.slice(stagingsBefore), ["task"], "the Task's own staging leaves the project's Preview input alone");
+    for (const prefix of ["feature-", "request-"]) {
+      featureCheckout = prefix + "e".repeat(32);
+      const feature = await server.inject({
+        method: "POST", url: "/agent/v1/delivery-preview/static",
+        headers: { authorization: "Bearer attempt-token" },
+        payload: { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "task" },
+      });
+      assert.equal(feature.statusCode, 202, feature.body);
+      assert.deepEqual(previews.at(-1).task, { workItemId: "work-item:1", attemptId: "attempt:1",
+        featureBuild: { sharedCheckout: featureCheckout, revision: "a".repeat(64) } });
+    }
     const taskNodePreview = await server.inject({
       method: "POST", url: "/agent/v1/delivery-preview/node",
       headers: { authorization: "Bearer attempt-token" },
@@ -2122,7 +2134,10 @@ export async function verifyContract() {
     });
     assert.equal(taskNodePreview.statusCode, 202, taskNodePreview.body);
     assert.deepEqual(previews.at(-1).task, { workItemId: "work-item:1", attemptId: "attempt:1" });
+    featureCheckout = undefined;
     for (const payload of [
+      { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "task",
+        featureBuild: { sharedCheckout: "feature-" + "d".repeat(32), revision: "a".repeat(64) } },
       { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "workItem" },
       { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: { attemptId: "attempt:other" } },
       { descriptor: { kind: "staticWeb", outputRoot: "output", entryPoint: "index.html" }, scope: "task", attemptId: "attempt:other" },

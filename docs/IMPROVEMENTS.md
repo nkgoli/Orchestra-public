@@ -38,6 +38,8 @@ Implementation, live verification and measured targets are separate. Run the tra
 
 ## 4. Intelligent execution planning
 
+- [x] Share a feature checkout across compatible requests. Check file ownership, offer direct peer messages and allow one active owner per board card. [Manager contracts](../service/src/application/tests/manager-plan-tools.checks.mjs), [peer tests](../service/src/transport/tests/task-collaboration-routes.checks.mjs) and [Git reuse](../service/src/infrastructure/runtime/tests/local-project-git-workspace.checks.mjs)
+- [x] Reuse matching build tools and static previews, run checks on submitted changes and combine eligible results in one verified local merge. Keep independent undo and archive only after the last owner settles. [Git pool](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs), [preview tests](../service/src/infrastructure/runtime/tests/delivery-preview-supervisor.checks.mjs), [settlement](../service/src/application/tests/project-checks.checks.mjs) and [cleanup](../service/src/application/tests/task-checkout-eligibility.checks.mjs)
 - [ ] Reach the first real Task in under 15 seconds and reduce end-to-end delivery time by at least 25% across comparable runs. Do not trade away requested design, planning or verification.
 - [x] Let One shot start one clearly specified independent asset while the Manager prepares the map and screens. Require a confirmed new draft, recheck the mode and plan version, and keep implementation behind the existing checks. [Command tests](../scripts/test/manager-command-deadline.test.mjs) and [phase tests](../service/src/application/tests/manager-plan-tools.checks.mjs)
 - [x] Let an agent start a private Task Preview and wait for the matching browser target in one command. A failed lookup never repeats the publication. [Preview tests](../service/src/infrastructure/runtime/tests/local-coding-agent-work-executor.checks.mjs)
@@ -102,6 +104,35 @@ Implementation, live verification and measured targets are separate. Run the tra
 - [x] Compare matching runs for completion, wait time, delivery time and interaction quality. Exercise the [regression controls](../scripts/test/harness-regression.test.mjs) in [standard verification](../scripts/verify.mjs) and [continuous verification](../.github/workflows/harness-regressions.yml). [Live benchmarks and offline comparisons](../DEVELOPMENT.md#check-one-shot-delivery) remain separate.
 
 ## Current local measurements
+
+### January 2, 2027 · Shared feature checkouts
+
+**Live delivery was effectively flat.** One matched round compared `0435b50` with the local changes. The [series runner](../scripts/harness-series.mjs) created isolated projects, one at a time, with Codex and the same approval setting. All four scenario fingerprints matched. Each of the eight projects received one brief and no follow-up messages. All eight delivered and shut down cleanly.
+
+| Project | Delivery before → after | Change | First Task before → after | Reported tokens before → after |
+| --- | ---: | ---: | ---: | ---: |
+| EZTest | 555.2 → 519.0 s | −6.5% | 90.5 → 96.6 s | 2.64 → 2.47 M |
+| Dog Walk | 772.7 → 735.7 s | −4.8% | 102.5 → 138.7 s | 3.61 → 3.86 M |
+| Koi Pond | 1,110.9 → 1,382.0 s | +24.4% | 162.8 → 186.9 s | 6.13 → 9.29 M |
+| Aquarium | 1,165.2 → 952.7 s | −18.2% | 120.7 → 192.9 s | 7.12 → 6.50 M |
+
+- **Timing.** Total delivery fell from 3,604.0 to 3,589.4 seconds, a 0.4% change. Average first Task time rose from 119.1 to 153.8 seconds. Average time to the last design save rose from 99.0 to 129.0 seconds. Slot queues were 7–9 ms. First Git allocations took 290–414 ms. Startup and delivery targets remain open.
+- **Work.** Recorded tool time rose 2.6% overall. Koi Pond alone rose from 387.5 to 587.0 seconds, including a rise from 234.6 to 410.8 seconds in background activity that can overlap other work. Reads fell from 103 to 97 and repeated reads from one to zero. Total reported tokens rose 13.4% from 19.50 to 22.12 million, including 18.77 and 21.34 million cache reads respectively. These counts do not determine cost.
+- **Coverage.** The standard replay passed EZTest in both builds and Dog Walk in the updated build. It could not score the original Dog Walk, either Koi Pond or the original Aquarium. It confirmed the updated Aquarium light only. Separate software-rendered browser checks of the submitted revisions on desktop and an emulated phone verified Dog Walk movement, three pickups and replay, fish movement and feeding in both ponds, and swimming, visible turtles and lighting in both aquariums. These supplemental checks leave the automatic grades unchanged.
+- **Limits.** Each project used one Output writer and one checkout. The original Dog Walk also used a non-writing Task. No live run needed peer messages, claims or a combined source merge. One pair per project cannot establish a consistent gain or attribute a timing change to sharing.
+
+**Controlled Git comparison.** Three matched local pairs used a 128-file source tree, two independent source writers in separate requests within one phase, then a correction after integration. The order alternated. All six runs produced the same final Git tree. The measurements include real allocation, commits, submission and local integration, without model time.
+
+| Median or count per run | Before | After |
+| --- | ---: | ---: |
+| Physical checkouts | 3 | 1 |
+| Project branch updates including the correction | 3 | 2 |
+| Second writer preparation | 368 ms | 168 ms |
+| Correction preparation | 383 ms | 529 ms |
+| Two writers through integration | 7.540 s | 6.248 s |
+| Full workflow including the correction | 11.257 s | 10.213 s |
+
+The two writers landed in one merge. The correction paid an extra 146 ms to check retained state. The three-Task median fell 9.3%. Separately, the [Git pool test](../service/src/infrastructure/runtime/tests/local-coding-agent-project-git-pool.mjs) ran two scoped checks on the first submission, repeated only the changed check on the second and verified independent undo. [Board tests](../service/src/transport/tests/task-collaboration-routes.checks.mjs) exercise messages, claims, ownership conflicts and departures.
 
 ### January 1, 2027 · Offline planning and context checks
 

@@ -374,6 +374,35 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("A board-enabled writer sees a single checkout notice without polling or changing tool results", async () => {
+    const client = new Client({ name: "feature-board-test", version: "1" }, { capabilities: {} });
+    const traffic = [];
+    try {
+      await connectOwned(client, { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "fixture",
+        ORCHESTRA_AGENT_BRIDGE_ROLE: "consultant", ORCHESTRA_AGENT_TASK_TOOLS: "board,image" }, {
+        fetchImpl: async (url, request) => {
+          traffic.push(url.pathname);
+          if (url.pathname.endsWith("/board")) {
+            assert.deepEqual(JSON.parse(request.body), { action: "list" });
+            return Response.json({ peers: [] });
+          }
+          return Response.json({ related: [] }, { headers: { "x-orchestra-board-notice": "c".repeat(36) } });
+        },
+      });
+      const tools = (await client.listTools()).tools.map(t => t.name);
+      assert.ok(tools.includes("feature_board"));
+      assert.ok(!tools.includes("collaboration_ask"));
+      const read = () => client.callTool({ name: "get_related_work", arguments: {} });
+      const first = await read();
+      assert.deepEqual(JSON.parse(first.content[0].text), { related: [] });
+      assert.match(first.content[1].text, /feature_board/u);
+      assert.equal((await read()).content.length, 1);
+      const board = await client.callTool({ name: "feature_board", arguments: { action: "list" } });
+      assert.deepEqual(JSON.parse(board.content[0].text), { peers: [] });
+      assert.deepEqual(traffic, ["/agent/v1/task/related", "/agent/v1/task/related", "/agent/v1/task/board"]);
+    } finally { await client.close(); }
+  });
+
   await assertContractCase("ADR-400/FR-RUNTIME-008: each role's core tools load up front in Claude and the server says in one paragraph what its tools are for", async () => {
     const bridge = { ORCHESTRA_AGENT_BRIDGE_URL: "http://127.0.0.1:1", ORCHESTRA_AGENT_BRIDGE_TOKEN: "fixture-token" };
     for (const [label, environment, alwaysLoaded, instructions] of [

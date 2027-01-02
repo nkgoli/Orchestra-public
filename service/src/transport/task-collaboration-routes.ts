@@ -1,12 +1,12 @@
 /** Task-scoped technical exchanges with exact participant/attempt checks. Project-local admission serialization prevents questions racing terminal submissions; escalation commits Manager attention before settling the exchange. */
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { AgentBridgeService, ConsultantTaskService } from "../application/index.js";
-import { TaskCollaborationService, sameEndpoint, creativeTaskGuidance,
+import { FeatureBoard, featureBoardGroup, TaskCollaborationService, sameEndpoint, creativeTaskGuidance,
   type CollaborationScope, type CollaborationEndpoint } from "../application/index.js";
 import type { AgentBridgeTaskPacket, TaskHelperJob } from "../ports/index.js";
 import { isOwnedPath, ownedPathsOverlap, MAX_OWNED_PATHS, subagentProfileId, type ProjectTeamRole } from "../domain/index.js";
 import type { TaskHelpers } from "../application/index.js";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 /** Only exact source files can cross a provider boundary. Never grant a tree, credential file or Git metadata. */
 function sourceFiles(value: unknown): string[] {
@@ -160,11 +160,22 @@ export function registerTaskHelperRoutes(server: FastifyInstance, dependencies: 
 /** Authenticated Task tools only; no public addressing, scheduling or wake endpoint. */
 export function registerTaskCollaborationRoutes(server: FastifyInstance, dependencies: {
   readonly collaboration: TaskCollaborationService;
-  readonly bridge: Pick<AgentBridgeService, "executionTask" | "collaborationPeer" | "update">;
+  readonly bridge: Pick<AgentBridgeService, "executionTask" | "collaborationPeer" | "update" | "featureBoardSessions">;
   readonly tasks: Pick<ConsultantTaskService, "validate">;
   readonly isActive: (projectId: string) => Promise<boolean>;
 }): void {
   const { collaboration, bridge, tasks } = dependencies;
+  const board = new FeatureBoard(randomUUID);
+  const boardPath = "/agent/v1/task/board";
+  // Attach only an opaque signal to an already-authenticated response. Peer
+  // content remains behind fresh authorization, even on unsteerable runtimes.
+  server.addHook("onSend", async (request, reply, payload) => {
+    if (request.orchestraAuth?.method === "agentAttempt" && reply.statusCode < 400) {
+      const notice = board.notice(request.orchestraAuth.subjectId);
+      if (notice) reply.header("x-orchestra-board-notice", notice);
+    }
+    return payload;
+  });
   const admissions = new Map<string, Promise<void>>();
   const releaseRequest = new WeakMap<FastifyRequest, () => void>();
   // Serialize question admission with terminal submission. Otherwise a question
@@ -173,10 +184,11 @@ export function registerTaskCollaborationRoutes(server: FastifyInstance, depende
     const path = request.routeOptions.url ?? "";
     const submission = path === "/agent/v1/updates" && (request.body as { kind?: string })?.kind === "submission";
     if (request.orchestraAuth.method !== "agentAttempt" ||
-      (!submission && !path.startsWith("/agent/v1/technical-collaboration/"))) return;
+      (!submission && path !== boardPath && !path.startsWith("/agent/v1/technical-collaboration/"))) return;
     const packet = bridge.executionTask(request.orchestraAuth.subjectId);
-    if (packet.task.executionContract?.deliberation?.technicalCollaboration !== true) return;
-    const projectId = packet.task.scope.projectId;
+    const group = (path === boardPath || submission) && featureBoardGroup(packet.task);
+    if (!group && packet.task.executionContract?.deliberation?.technicalCollaboration !== true) return;
+    const projectId = group || packet.task.scope.projectId;
     const previous = admissions.get(projectId) ?? Promise.resolve();
     let release!: () => void;
     const current = new Promise<void>((resolve) => { release = resolve; });
@@ -192,6 +204,15 @@ export function registerTaskCollaborationRoutes(server: FastifyInstance, depende
     if (reply.raw.destroyed) { finish(); fail("REQUEST_CLOSED"); }
   });
   server.addHook("onResponse", async (request) => { releaseRequest.get(request)?.(); });
+
+  server.post(boardPath, async (request, reply) => {
+    if (request.orchestraAuth.method !== "agentAttempt") fail("ATTEMPT_REQUIRED");
+    const subject = request.orchestraAuth.subjectId;
+    const packet = bridge.executionTask(subject);
+    if (!await dependencies.isActive(packet.task.scope.projectId)) fail("PROJECT_PAUSED");
+    return reply.send(await board.execute(bridge.featureBoardSessions(subject),
+      candidate => tasks.validate(candidate), object(request.body)));
+  });
 
   /** Revalidate an active Task, assignment generation and explicit collaboration participant grant before exposing its session. */
   const scopeFor = async (packet: AgentBridgeTaskPacket): Promise<CollaborationScope> => {

@@ -1,5 +1,6 @@
 /** Applies native Manager commands through existing project and Jira authorities. Reads expose bounded current evidence; mutations preserve exact owners, versions and recorded completion policy. */
-import type { RegisteredProject, WorkItemState, JsonObject, ProjectJiraItem, ProjectJiraWorkList, ProjectJiraWorkListItem,
+import { featureAssignments } from "./feature-checkout.js";
+import type { ProjectJiraSource, RegisteredProject, WorkItemState, JsonObject, ProjectJiraItem, ProjectJiraWorkList, ProjectJiraWorkListItem,
   ProjectPlanState, ProjectDiagramKind, AdjustableLimitsPort } from "../domain/index.js";
 import { DEFAULT_ADJUSTABLE_LIMITS } from "../domain/index.js";
 import { PROJECT_DIAGRAM_KINDS, PROJECT_DIAGRAM_LIMITS, ProjectDiagramError, parseProjectDiagramDocument, parseProjectDiagramName, projectDiagramShapes,
@@ -17,7 +18,7 @@ import { managerDesignThemes } from "./project-design-themes-view.js";
 import { managerDesignTemplates } from "./project-design-templates-view.js";
 import { assetAssignment, dependencyAssets, pinReviewedAssets, reviewedAssetDetails, type ReviewedAssetSnapshot } from "./manager-reviewed-assets.js";
 import { projectInputCitations, submittedArtifactId } from "./project-artifact-catalog.js";
-import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap,
+import { isSignInContinuation, isTaskTokenBudgetContinueAssignment, MAX_OWNED_PATHS, AGENT_REVIEW_FINDING_PREFIX, agentRescue, isOwnedPath, ownedPathsOverlap, ownsRepositoryPath,
   PLANNING_STAGE_ID, ProjectPlanError, assertProjectPlanStageAcceptsWork, projectPlanActiveStageIds, projectPlanPhaseLabel, projectPlanReviews, projectPlanStageReview, projectPlanStageStatus, projectPlanTasksDone,
   isAgentAssignableProfile, isSubagentId, isTeamAgent, taskTakeoverRequest, agentModelFailed, agentRestarts,
   taskRecoveryLimits, taskRecoveryRepeatsModel, taskRecoveryStep, untriedModelProfileIds, activeTasksByProfile, spawnSubagentId, dependencySatisfied,
@@ -73,6 +74,7 @@ export interface ManagerMcpControllerDependencies {
   /** Only current Tasks and repository coordinates are needed to file a delegation. */
   readonly delegationContext: (projectId: string, needsRequests: boolean) => Promise<{
     readonly jira: Pick<ProjectJiraWorkList, "items">;
+    readonly checkoutSources?: readonly ProjectJiraSource[];
     readonly projectRepository?: Pick<NonNullable<ManagerProjectContext["projectRepository"]>,
       "repositoryId" | "repositoryGeneration" | "integrationRef" | "headCommit">;
   }>;
@@ -1149,7 +1151,7 @@ export class ManagerMcpController {
               if (!task.git?.ownedPaths) return { ...task, reviewedAssets };
               const ownedPaths = [...task.git.ownedPaths];
               for (const { projectPath } of reviewedAssets) {
-                if (projectPath && !ownedPaths.some(path => ownedPathsOverlap(path, projectPath))) ownedPaths.push(projectPath);
+                if (projectPath && !ownsRepositoryPath(ownedPaths, projectPath)) ownedPaths.push(projectPath);
               }
               if (ownedPaths.length > MAX_OWNED_PATHS) throw managerToolFailure("MANAGER_TOOL_OWNED_PATHS_INVALID");
               return { ...task, reviewedAssets, git: { ...task.git, ownedPaths } };
@@ -1158,6 +1160,10 @@ export class ManagerMcpController {
         }
         // Include installed media when testing overlap across shared checkout writers.
         assertParallelWriterPaths(decision.features);
+        if (repository && !replaces && !manualReviewTaskRefs.length) {
+          decision = { ...decision, features: featureAssignments(decision.stageId, decision.features,
+            context.checkoutSources ?? [], sharedCheckout) };
+        }
       }
       await authority.validate();
       const plan = await this.dependencies.jira.persistPlan({ tenantId: authority.tenantId, projectId: project.id, sourceMessageId: sourceId,

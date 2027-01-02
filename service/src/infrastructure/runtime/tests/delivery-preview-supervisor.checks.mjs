@@ -948,6 +948,66 @@ export async function verifyContract() {
     }
   });
 
+  await assertContractCase("Feature siblings reuse a matching static server with independent, revocable grants", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "orchestra-feature-preview-"));
+    const supervisor = new DeliveryPreviewSupervisor({ rootFor: () => undefined });
+    const declaration = { kind: "staticWeb", outputRoot: ".", entryPoint: "index.html" };
+    const open = (id, feature = "a", revision = "1", project = "project:feature") => supervisor.publishStaticWeb(
+      project, declaration, parent, { workItemId: "task:" + id, attemptId: "attempt:" + id,
+        featureBuild: { sharedCheckout: "feature-" + feature.repeat(32), revision: revision.repeat(64) } });
+    try {
+      await writeFile(join(parent, "index.html"), "<h1>Build</h1>");
+      const [one, two] = await Promise.all([open("one"), open("two")]);
+      assert.equal(one.state, "ready");
+      assert.equal(two.state, "ready");
+      assert.notEqual(one.sessionGeneration, two.sessionGeneration);
+      assert.notEqual(one.url, two.url);
+      const origin = result => new URL(result.url).origin;
+      assert.equal(origin(one), origin(two));
+      const cookie = async url => (await fetch(url)).headers.get("set-cookie").split(";")[0];
+      const left = await cookie(one.url), right = await cookie(two.url);
+      assert.notEqual(left.split("=")[0], right.split("=")[0]);
+      const read = (url, value) => fetch(url, { headers: { cookie: value } });
+      assert.equal((await read(origin(one), left)).status, 200);
+      assert.notEqual(origin(await open("other", "b")), origin(one));
+      const other = await open("other-revision", "a", "2");
+      assert.notEqual(origin(other), origin(one));
+      const rebound = await open("other-revision");
+      assert.equal(origin(rebound), origin(one), "a republished Task must bind to the current feature seal");
+      const oldCookie = await cookie(rebound.url);
+      const republished = await open("other-revision");
+      const newCookie = await cookie(republished.url);
+      assert.equal(oldCookie.split("=")[0], newCookie.split("=")[0], "ended sessions recycle cookie names");
+      assert.notEqual(oldCookie, newCookie);
+      assert.equal((await read(origin(republished), oldCookie)).status, 404);
+      assert.equal(origin(republished), origin(one));
+      assert.notEqual(republished.url, rebound.url, "explicit republish rotates its own grant");
+      assert.equal((await fetch(rebound.url)).status, 404);
+      await supervisor.stopAttempt("attempt:other-revision");
+      assert.notEqual(origin(await open("other-project", "a", "1", "project:other")), origin(one));
+      const output = id => supervisor.publishStaticWeb("project:feature", declaration, parent, {
+        workItemId: "task:output-" + id, attemptId: "attempt:output-" + id,
+        featureBuild: { sharedCheckout: "request-" + "a".repeat(32), revision: "1".repeat(64) },
+      });
+      const [first, second] = await Promise.all([output(1), output(2)]);
+      assert.equal(origin(first), origin(second), "same-request sealed Output can share a listener");
+      assert.notEqual(origin(first), origin(one), "a request and feature with the same suffix stay separate");
+
+      await supervisor.stopAttempt("attempt:one");
+      assert.equal((await read(one.url, right)).status, 404, "a sibling cookie cannot restore a stale URL");
+      assert.equal((await read(origin(one), left)).status, 404);
+      assert.equal((await read(origin(two), right)).status, 200);
+      assert.equal((await fetch(two.url)).status, 200);
+      await writeFile(join(parent, "index.html"), "<h1>Changed bytes</h1>");
+      assert.notEqual(origin(await open("different")), origin(two), "a claimed revision never substitutes for content");
+      await supervisor.stopAttempt("attempt:two");
+      await assert.rejects(fetch(two.url), "the last grant releases the listener");
+    } finally {
+      await supervisor.close();
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
   await assertContractCase("ADR-482: a Task Preview serves only its attempt's own output, and its identity is bounded", async () => {
     const parent = await mkdtemp(join(tmpdir(), "orchestra-task-preview-root-"));
     await writeFile(join(parent, "index.html"), "<!doctype html><h1>project output</h1>");

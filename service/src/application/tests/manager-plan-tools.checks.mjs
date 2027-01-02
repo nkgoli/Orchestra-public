@@ -11,6 +11,7 @@ import { ApprovalService, ManagerHierarchyCommandJournalService, ManagerJiraComm
   projectPlanBrowserChecks, projectPlanReviewDesignDocuments, projectPlanReviewDesignNames, projectPlanReviewDesigns, projectWorkPlan } from "../../../dist/application/index.js";
 import { phaseProof } from "../../../dist/application/project-plan-evidence.js";
 import { ManagerMcpService } from "../../../dist/application/manager-mcp-service.js";
+import { featureAssignments } from "../../../dist/application/feature-checkout.js";
 import { ManagerMcpController } from "../../../dist/application/manager-mcp-controller.js";
 import { managerContextOverview } from "../../../dist/application/manager-context-view.js";
 import { DEFAULT_ADJUSTABLE_LIMITS, ProjectPlanError, SelfApprovalError, limitAmount, parseProjectDesignDocument } from "../../../dist/domain/index.js";
@@ -26,7 +27,7 @@ const turn = { sourceMessageId: "message-1", attemptId: "attempt-1", contextRece
 const human = { tenantId: "tenant-1", projectId: "project-1", actor: { kind: "human", id: "human:owner" }, correlationId: "correlation:human", classification: ["internal"] };
 
 /** The Agent's tools over one event store shared by Tasks, the plan and approvals; a test may record their plan traces or break a plan command. */
-function fixture({ planTrace, planOverrides, reports, closed = [], afterStageSubmission, readPhaseMode = async () => undefined } = {}) {
+function fixture({ projectRepository, planTrace, planOverrides, reports, closed = [], afterStageSubmission, readPhaseMode = async () => undefined } = {}) {
   const events = new FakeEventStore();
   let sequence = 0;
   let tick = 0;
@@ -74,7 +75,13 @@ function fixture({ planTrace, planOverrides, reports, closed = [], afterStageSub
   };
   const controllerPlans = planOverrides === undefined ? plans : { read: plans.read.bind(plans), edit: plans.edit.bind(plans),
     propose: plans.propose.bind(plans), submitStage: plans.submitStage.bind(plans), ...planOverrides };
-  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, plans: controllerPlans, overviewContext: context, taskList: async () => (await context()).jira, delegationContext: context,
+  const controller = new ManagerMcpController({ digest, project: async () => project, workItems, jira, plans: controllerPlans, overviewContext: context, taskList: async () => (await context()).jira, delegationContext: async () => {
+      const current = await context();
+      if (!projectRepository) return current;
+      return { ...current, projectRepository, checkoutSources: await Promise.all(current.jira.items.map(async item => ({
+        state: await workItems.read(item.id, workAuthority), request: item.request,
+      }))) };
+    },
     authority: () => workAuthority, receipts: async () => [], activate: () => {}, prepareRetry: async () => {}, respond: async () => "reply", actions,
     readPhaseMode, afterStageSubmission, ...(planTrace === undefined ? {} : { planTrace }) });
   const service = new ManagerMcpService({ journal, digest, execute: (...args) => controller.execute(...args) });
@@ -103,6 +110,52 @@ function roundOf(fixtures, stageId, ref, extra = {}) {
 /** Run plan tool, phase review and decision contracts. */
 export async function verifyContract() {
   const fixtures = new FakeProjectPlanFactory();
+  await assertContractCase("Only compatible feature writers inherit a checkout across requests", async () => {
+    const old = "feature-" + "1".repeat(32), fresh = "request-" + "2".repeat(32);
+    const git = { repositoryId: "game", repositoryGeneration: 1, baseCommit: "a".repeat(40), operation: "work", ownedPaths: ["src/ui"] };
+    const incoming = { kind: "implementation", action: "work", artifactPolicy: "workspaceChanges", git: { ...git, sharedCheckout: fresh } };
+    const state = { id: "old", lifecycle: "CLAIMED", attention: "NORMAL", waitKind: "NONE", submissions: [],
+      executionContract: { ...incoming, git: { ...git, ownedPaths: ["src/api"], sharedCheckout: old } } };
+    const choose = (changes = {}, stage = "phase-1", assignment = incoming) =>
+      featureAssignments("phase-1", [assignment], [{ request: { stageId: stage }, state: { ...state, ...changes } }], fresh)[0].git.sharedCheckout;
+    assert.equal(choose(), old);
+    assert.notEqual(choose({}, "phase-2"), old);
+    for (const changes of [{ lifecycle: "CANCELLED" }, { lifecycle: "VERIFYING" }, { waitKind: "REVIEW" },
+      { attention: "BLOCKED" }, { reconciliationRequired: true }, { submissions: [{ id: "rejected" }] }]) {
+      assert.notEqual(choose(changes), old);
+    }
+    const completed = { lifecycle: "CLOSED", submissions: [{ id: "sealed" }], resolutions: [{ code: "COMPLETED" }] };
+    assert.equal(choose(completed), old);
+    assert.notEqual(choose({ ...completed, resolutions: [{ code: "FAILED" }] }), old);
+    for (const overrides of [{ repositoryGeneration: 2 }, { repositoryId: "different" }, { baseCommit: "b".repeat(40) },
+      { ownedPaths: undefined }, { ownedPaths: ["src/"] }, { historyPolicy: "rewrite" }, { targetRef: "refs/heads/main" }]) {
+      assert.notEqual(choose({}, "phase-1", { ...incoming, git: { ...incoming.git, ...overrides } }), old);
+    }
+    const output = { ...incoming, artifactPolicy: "projectOutput", taskDependencyWorkItemIds: ["old"] };
+    assert.equal(choose({}, "phase-1", output), fresh, "a solo Output writer has no peer tools");
+    assert.ok(featureAssignments("phase-1", [output, { ...output, clientRef: "sound" }], [], fresh)
+      .every(task => task.git.sharedCheckout === "feature-" + "2".repeat(32)));
+    assert.notEqual(choose({ ...completed, executionContract: { ...state.executionContract, artifactPolicy: "projectOutput" } },
+      "phase-1", output), old, "sealed Output dependencies never authorize reusing a raw Output directory");
+  });
+  await assertContractCase("A feature spans requests, isolates conflicting claims and preserves replay", async () => {
+    const projectRepository = { repositoryId: "game", repositoryGeneration: 1, headCommit: "a".repeat(40), integrationRef: "refs/heads/main" };
+    const f = fixture({ projectRepository, readPhaseMode: async () => "oneShot" });
+    await f.call("plan_edit", { expectedVersion: 0, ops: [{ op: "setGoal", goal: "Build a garden" }] });
+    const delegate = async (ref, path, extra = {}) => {
+      const args = roundOf(fixtures, "phase-0", ref, { kind: "design", artifactPolicy: "workspaceChanges", paths: [path], ...extra });
+      const reply = await f.call("delegate_work", args, "assign-" + ref);
+      const state = await f.workItems.read(reply.taskIds[0], workAuthority);
+      return state.executionContract.git.sharedCheckout;
+    };
+    const first = await delegate("tree", "src/tree/");
+    assert.match(first, /^feature-[0-9a-f]{32}$/u);
+    assert.equal(await delegate("pond", "src/pond/"), first, "disjoint owners share one feature");
+    assert.notEqual(await delegate("shade", "SRC/Tree/leaf.ts"), first, "a case alias cannot bypass ownership");
+    assert.match(await delegate("gate", "src/gate", { completion: "managerReview" }), /^request-/u);
+    assert.equal(await delegate("tree", "src/tree/"), first);
+    assert.equal((await f.projectJira()).items.length, 4);
+  });
 
   await assertContractCase("PM-135: phase proof uses latest delivery checks, preserves review and replays after evidence changes", async () => {
     const criterion = "The player opens the gate";

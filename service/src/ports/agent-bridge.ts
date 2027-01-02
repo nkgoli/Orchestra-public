@@ -44,6 +44,8 @@ export interface AgentBridgeRuntimeContinuity {
 
 /** Supplies the service-selected workspace and optional qualified continuity fence. */
 export interface AgentBridgeProvisioningContext {
+  /** Nudge an already running Task to read its board. Never carry peer content into steering. */
+  readonly notifyFeatureBoard?: (noticeId: string) => Promise<boolean>;
   /** Resolve only the writable Task Output under the current lease for local video and 3D creation. */
   readonly creationOutput?: () => Promise<string | null>;
   /** Server-only lease check. Never accept a checkout or scratch path from a tool caller. */

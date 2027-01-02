@@ -384,7 +384,7 @@ export type ProjectGitRemoteTracking =
 
 /** ADR-336: why one path a Task changed cannot be committed as is. */
 export type ProjectGitChangeRepairRule =
-  | "private" | "link" | "submodule" | "invalidName" | "caseCollision" | "credential" | "outputFolder" | "directory";
+  | "private" | "link" | "submodule" | "invalidName" | "caseCollision" | "credential" | "outputFolder" | "directory" | "unowned";
 
 /** One change the owning subagent can repair; the path is for its guidance, never for operational logs. */
 export interface ProjectGitChangeRepair {
@@ -398,7 +398,7 @@ export interface ProjectGitChangeRepair {
 export const PROJECT_GIT_CHANGES_NEED_REPAIR = "PROJECT_GIT_CHANGES_NEED_REPAIR";
 
 const REPAIR_RULES: ReadonlySet<string> = new Set<ProjectGitChangeRepairRule>(
-  ["private", "link", "submodule", "invalidName", "caseCollision", "credential", "outputFolder", "directory"]);
+  ["private", "link", "submodule", "invalidName", "caseCollision", "credential", "outputFolder", "directory", "unowned"]);
 
 /** Read the bounded repairs a Git submission refusal carries, or undefined for any other failure. */
 export function projectGitChangeRepairs(error: unknown): readonly ProjectGitChangeRepair[] | undefined {
@@ -547,6 +547,11 @@ export interface ProjectGitWorkspacePort {
   discardRestoredProject?(projectId: string, restoreDigest: string): Promise<void>;
   /** Merge the exact candidate locally; no Task, agent, network or push. */
   mergeCandidate?(input: ProjectGitMergeOperation, validate: () => Promise<void>): Promise<ProjectGitPublishReceipt>;
+  /** Return an admitted candidate containing every submitted commit, or undefined for separate histories. */
+  combinedCandidateTip?(projectId: string, submissions: readonly { workItemId: string; candidateId: string }[]): Promise<string | undefined>;
+  /** The exact delta into the observed target, including earlier commits already present when a writer joined. */
+  prospectiveChanges?(projectId: string, candidateId: string, targetRef: string, targetCommit: string):
+    Promise<{ readonly treeSha: string; readonly paths: readonly string[] }>;
   /** Compute the same merge as mergeCandidate, without moving a ref or touching a working tree. */
   previewCandidateMerge?(projectId: string, candidateId: string, targetRef: string, targetCommit: string): Promise<string>;
   /** Derive the reversal paths against a frozen target without updating the branch. */

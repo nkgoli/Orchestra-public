@@ -59,8 +59,112 @@ function settlement() {
     apply: (retryBlocked = false, afterChecks = false) => results.merge(task, { retryBlocked, afterChecks }) };
 }
 
+/** Model changes to project work between reading a submission and applying its prospective merge. */
+function featureSettlement() {
+  const writer = (name, owned) => ({
+    id: "task:" + name, tenantId: "tenant", projectId: "project", kind: "implementation", version: 2,
+    lifecycle: "VERIFYING", links: [], waitKind: "NONE",
+    executionContract: { action: "work", artifactPolicy: "workspaceChanges", git: {
+      operation: "work", repositoryId: "repository", repositoryGeneration: 1, baseCommit: sha("a"),
+      sharedCheckout: "feature-" + "a".repeat(32), ownedPaths: [owned],
+    } },
+    submissions: [{ artifactRefs: ["artifact:git-candidate:candidate:" + name] }],
+  });
+  const first = writer("one", "ui/"), peer = writer("two", "server");
+  const states = [first, peer], automatic = new Set(states.map(item => item.id)), writes = [];
+  const current = { targetRef: "refs/heads/main", targetCommit: sha("a") };
+  const setup = { first, peer, states, automatic, writes, paths: ["ui/page.ts"], tip: "candidate:two" };
+  const service = new TaskResultMergeService({
+    candidate: async (_, candidateId) => setup.missing === candidateId ? undefined :
+      { baseCommit: sha("a"), commitSha: sha("b"), treeSha: sha("e"), changedPaths: ["ui/page.ts"] },
+    featureWork: async () => ({ states, automatic }),
+    combinedTip: async () => setup.tip,
+    prospectiveChanges: async () => {
+      setup.beforeApply?.();
+      return { treeSha: sha("e"), paths: setup.paths };
+    },
+    merges: {
+      read: async () => ({ ...current, status: "ready" }),
+      submit: async (_project, candidateId, fence) => {
+        writes.push({ candidateId, fence });
+        return { ...current, status: "merged", candidateId };
+      },
+    },
+    checks: { gate: async (_project, candidateId) => candidateId === setup.failed
+      ? { status: "failed", results: [{ name: "Tests", command: "npm test", status: "failed" }] } : { status: "pass" } },
+  });
+  setup.apply = (task = first, retryBlocked = false) => service.merge(task, { retryBlocked });
+  return setup;
+}
+
 /** Run the check contracts. */
 export async function verifyContract() {
+  await assertContractCase("Feature settlement: dependent and inactive writers never hold their prerequisite or lend paths", async () => {
+    for (const state of [
+      { lifecycle: "CLAIMED" }, { lifecycle: "CANCELLED" }, { lifecycle: "CLOSED" },
+      { lifecycle: "IN_PROGRESS", waitKind: "DEPENDENCY" },
+      { lifecycle: "IN_PROGRESS", links: [{ kind: "depends_on", hard: true, targetId: "task:one" }] },
+    ]) {
+      const feature = featureSettlement();
+      Object.assign(feature.peer, state);
+      feature.paths.push("server/other.ts");
+      assert.equal((await feature.apply()).reasonCode, "PROJECT_GIT_UNOWNED_CHANGES");
+      assert.equal(feature.writes.length, 0);
+      feature.paths.pop();
+      assert.equal((await feature.apply()).status, "merged");
+      assert.equal(feature.writes[0].candidateId, "candidate:one");
+    }
+  });
+
+  await assertContractCase("Feature settlement: check exact ownership of the entire target diff and fall back for divergent heads", async () => {
+    const feature = featureSettlement();
+    feature.missing = "candidate:two";
+    assert.equal((await feature.apply(feature.peer)).reasonCode, "PROJECT_GIT_CANDIDATE_MISSING");
+    delete feature.missing;
+    feature.paths.push("server/api.ts", "ui-extra/page.ts");
+    assert.equal((await feature.apply(feature.peer)).reasonCode, "PROJECT_GIT_UNOWNED_CHANGES");
+    feature.paths.pop();
+    feature.tip = undefined;
+    assert.equal((await feature.apply()).reasonCode, "PROJECT_GIT_UNOWNED_CHANGES");
+    assert.equal(feature.writes.length, 0);
+    feature.paths.pop();
+    assert.equal((await feature.apply()).status, "merged");
+    assert.equal(feature.writes[0].candidateId, "candidate:one");
+    assert.equal(feature.writes[0].fence.expectedTreeSha, sha("e"));
+  });
+
+  await assertContractCase("Feature settlement: pending review, changed membership and stale work prevent a target update", async () => {
+    for (const change of [
+      ({ states, peer }) => states.push({ lifecycle: "IN_PROGRESS",
+        executionContract: { reviewTask: { kind: "consolidatedReview", subjectWorkItemId: peer.id } } }),
+      ({ automatic, first }) => automatic.delete(first.id),
+      ({ states, peer }) => { states[1] = { ...peer, version: peer.version + 1 }; },
+      ({ states }) => states.pop(),
+    ]) {
+      const feature = featureSettlement();
+      feature.beforeApply = () => change(feature);
+      assert.equal((await feature.apply()).status, "waiting");
+      assert.equal(feature.writes.length, 0);
+    }
+    const manual = featureSettlement();
+    manual.automatic.delete(manual.first.id);
+    assert.equal((await manual.apply()).status, "waiting");
+    manual.paths.push("server/api.ts");
+    assert.equal((await manual.apply(manual.first, true)).reasonCode, "PROJECT_GIT_UNOWNED_CHANGES");
+    assert.equal(manual.writes.length, 0, "explicit acceptance only covers the selected writer");
+  });
+
+  await assertContractCase("Feature settlement: both earlier and combined check failures hold the batch and reach their owner", async () => {
+    for (const name of ["first", "peer"]) {
+      const feature = featureSettlement();
+      feature.failed = name === "first" ? "candidate:one" : "candidate:two";
+      const owner = feature[name], other = owner === feature.first ? feature.peer : feature.first;
+      assert.equal((await feature.apply(other)).status, "waiting");
+      assert.equal((await feature.apply(owner)).reasonCode, "PROJECT_CHECKS_FAILED");
+      assert.equal(feature.writes.length, 0);
+    }
+  });
+
   await assertContractCase("P10CHECKS-01/ADR-344: the check list is bounded, named once each and timed within its range", () => {
     assert.deepEqual(parseProjectCheckSettings({ commands: [{ name: "  Unit   tests ", command: " npm test " }], holdMerge: true }),
       { commands: [{ name: "Unit tests", command: "npm test" }], holdMerge: true, timeoutMinutes: 10 });

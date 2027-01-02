@@ -5415,6 +5415,16 @@ export async function startSidecar(
       options.projectGit.mergeCandidate === undefined ? undefined : projectWorkspaces.readableCandidate(projectId, candidateId, TENANT_ID),
     merges: candidateMerges,
     checks: projectChecks,
+    ...(options.projectGit?.combinedCandidateTip === undefined || options.projectGit.prospectiveChanges === undefined || !managerJiraCommands ? {} : {
+      combinedTip: options.projectGit.combinedCandidateTip.bind(options.projectGit),
+      prospectiveChanges: options.projectGit.prospectiveChanges.bind(options.projectGit),
+      featureWork: async (projectId: string) => {
+        const [states, groups] = await Promise.all([projectWorkStates(projectId),
+          managerJiraCommands.automatedWorkGroups({ tenantId: TENANT_ID, projectId })]);
+        const automatic = new Set(groups.flatMap(group => group.workItemIds.filter(id => !group.manualWorkItemIds.includes(id))));
+        return { states, automatic };
+      },
+    }),
     ...(options.projectGit?.previewCandidateMerge === undefined ? {}
       : { preview: options.projectGit.previewCandidateMerge.bind(options.projectGit) }),
   });
@@ -5836,11 +5846,13 @@ export async function startSidecar(
     contextSection: readManagerContextSection,
     authority: managerJiraAuthority,
     delegationContext: async (projectId, needsRequests) => {
-      const [repository, jira] = await Promise.all([
+      const [repository, sources] = await Promise.all([
         projectWorkspaces?.taskBase(projectId, TENANT_ID),
-        readManagerWorkList(projectId, needsRequests),
+        readManagerTaskSources(projectId, needsRequests),
       ]);
-      return { jira, ...(repository === undefined ? {} : { projectRepository: repository }) };
+      // Reuse the same authoritative snapshot for plan admission and ownership.
+      return { jira: projectJiraWorkList(sources), ...(repository === undefined ? {} : { projectRepository: repository,
+        ...(needsRequests && { checkoutSources: sources }) }) };
     },
     workItems: interruptedWorkItems, jira: managerJiraCommands,
     execution: async state => {

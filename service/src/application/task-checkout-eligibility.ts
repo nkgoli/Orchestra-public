@@ -1,5 +1,5 @@
 /** Metadata-only retention policy: uncertainty keeps physical Task custody in place. */
-import type { WorkItemState } from "../domain/index.js";
+import { isFeatureCheckout, type WorkItemState } from "../domain/index.js";
 import type { ProjectGitTaskCheckout } from "../ports/index.js";
 import type { ManagerAttentionState, ManagerCommandReceipt } from "./manager-attention-service.js";
 import type { ManagerHierarchyCommandState } from "./manager-hierarchy-command-journal-service.js";
@@ -256,19 +256,30 @@ export function candidateTaskCheckouts(input: TaskCheckoutEligibilityInput): rea
   }
   if ([...visited].some(id => !scopedSources.has(id))) return [];
 
-  return input.checkouts.filter(checkout => {
-    if (workspaceCounts.get(checkout.workspaceId) !== 1) return false;
-    const memberIds = [...new Set(checkout.workItemIds.filter(id => !id.startsWith("shared-checkout\0")))];
-    if (memberIds.length === 0 || checkout.sharedCheckoutIds.some(id => protectedShared.has(id))) return false;
-    return memberIds.every(id => {
-      const task = tasks.get(id);
-      if (task === undefined || task.lifecycle !== "CLOSED" || protectedTasks.has(id) ||
-          task.executionContract?.git?.sharedCheckout !== undefined && protectedShared.has(task.executionContract.git.sharedCheckout)) return false;
-      const resolution = task.resolutions.at(-1);
-      if (resolution === undefined || !Number.isSafeInteger(resolution.generation) || resolution.generation < 1 ||
-          resolution.generation !== task.resolutionGeneration) return false;
-      const resolvedAt = Date.parse(resolution.resolvedAt);
-      return Number.isFinite(resolvedAt) && resolvedAt <= cutoff;
-    });
+  // A feature may span several requests and physical leases. Retain all of
+  // them until the last member settles, including one with no native lease yet.
+  const settled = new Set<string>();
+  for (const task of tasks.values()) {
+    const resolution = task.resolutions.at(-1);
+    if (task.lifecycle === "CLOSED" && !task.reconciliationRequired && !protectedTasks.has(task.id) &&
+        resolution && Number.isSafeInteger(resolution.generation) && resolution.generation > 0 &&
+        resolution.generation === task.resolutionGeneration && Date.parse(resolution.resolvedAt) <= cutoff) {
+      settled.add(task.id);
+    } else {
+      const key = task.executionContract?.git?.sharedCheckout;
+      if (isFeatureCheckout(key)) protectedShared.add(key);
+    }
+  }
+  const eligible = input.checkouts.filter(checkout => {
+    const members = checkout.workItemIds.filter(id => !id.startsWith("shared-checkout\0"));
+    if (workspaceCounts.get(checkout.workspaceId) === 1 && members.length && members.every(id => settled.has(id))) return true;
+    // Native aliases can survive an amended Task contract.
+    for (const key of checkout.sharedCheckoutIds) if (isFeatureCheckout(key)) protectedShared.add(key);
+    return false;
   });
+  return eligible.filter(checkout => !checkout.sharedCheckoutIds.some(id => protectedShared.has(id)) &&
+    checkout.workItemIds.every(id => {
+      const key = tasks.get(id)?.executionContract?.git?.sharedCheckout;
+      return key === undefined || !protectedShared.has(key);
+    }));
 }

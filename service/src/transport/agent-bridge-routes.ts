@@ -1925,12 +1925,17 @@ export function registerAgentBridgeRoutes(
     try {
       const descriptor = staticDescriptor(body["descriptor"]);
       const output = await prepareProjectOutput(projectOutputs, packet, task);
+      // Only the server can pair a verified Output seal with its assigned checkout.
+      // No arbitrary directory, URL or checkout from a tool request can opt in.
+      const sharedCheckout = packet.task.executionContract?.git?.sharedCheckout;
+      const boundTask = task && output && sharedCheckout
+        ? { ...task, featureBuild: { sharedCheckout, revision: output.revision } } : task;
       await reply.code(202).send(
         await deliveryPreview.publishStaticWeb(
           packet.task.scope.projectId,
           descriptor,
           output?.path,
-          ...(task === undefined ? [] : [task] as const),
+          ...(boundTask === undefined ? [] : [boundTask] as const),
         ),
       );
     } catch (error) {
@@ -3087,6 +3092,7 @@ function projectGitRepairGuidance(repairs: readonly ProjectGitChangeRepair[]): s
     invalidName: "has a name Windows can't hold; rename it",
     caseCollision: "differs from another path only by letter case; rename one of them",
     credential: "looks like it contains a credential; replace it with a placeholder such as <YOUR_API_KEY>",
+    unowned: "is outside your assigned paths. Leave teammate files untouched, report only your own paths and ask the Manager if ownership must change",
     outputFolder: "is in output/, which delivers files separately; keep it out of the commit",
     directory: "is a directory; submit repositoryChanges with mode=commit and commitSha instead, or list individual committed files",
   };

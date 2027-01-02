@@ -1075,6 +1075,51 @@ export async function verifyProjectCheckCommandsContract() {
 
 /** ADR-440: retries preserve the first shared join; legacy poisoned attempts repair from private allocation evidence. */
 export async function verifySharedCheckoutBaselineContract() {
+  await assertContractCase("Feature checkout follows its own merge across requests without resetting files", () => fixture(async ({ custody, restart }) => {
+    const binding = await custody.prepareProject({ projectId: "reuse", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
+    const sharedCheckout = "feature-" + "b".repeat(32);
+    const request = (id, baseCommit = binding.currentCommit) => {
+      const input = task(binding, id, "builder");
+      return { ...input, git: { ...input.git, baseCommit, sharedCheckout, ownedPaths: id === "first" ? [".gitignore", "first.txt"] : [id + ".txt"] } };
+    };
+    const input = request("first"), first = await custody.allocateForExecution(input);
+    await assert.rejects(custody.seal({ ...input, workspace: first.workspace,
+      repositoryChanges: { mode: "commit", paths: ["other.txt"] } }),
+      error => error.reasonCode === "PROJECT_GIT_CHANGES_NEED_REPAIR" && error.repairs[0].rule === "unowned");
+    await commit(first.workspace, ".gitignore", "node_modules/\noutput/\n");
+    await commit(first.workspace, "first.txt", "first\n");
+    const candidate = await custody.seal({ ...input, workspace: first.workspace });
+    await custody.mergeCandidate({ operationId: "feature-merge", projectId: binding.projectId, candidateId: candidate.candidateId,
+      repositoryId: binding.repositoryId, repositoryGeneration: 1, commitSha: candidate.commitSha,
+      targetRef: binding.integrationRef, expectedTargetCommit: binding.currentCommit, requestedAt: NOW }, async () => {});
+    const merged = (await custody.readProject(binding.projectId)).currentCommit;
+    await mkdir(join(first.workspace, "output"));
+    const unsealed = join(first.workspace, "output", "draft.txt");
+    await writeFile(unsealed, "scratch\n");
+    const dirty = await restart().allocateForExecution(request("dirty", merged));
+    assert.notEqual(dirty.workspace, first.workspace, "even ignored Output forces isolation");
+    assert.equal(await readFile(unsealed, "utf8"), "scratch\n");
+    await rm(unsealed);
+    await rm(join(first.workspace, "output"), { recursive: true });
+    await mkdir(join(first.workspace, "node_modules"));
+    await writeFile(join(first.workspace, "node_modules", "retained.txt"), "scratch\n");
+    const next = await restart().allocateForExecution(request("next", merged));
+    assert.equal(next.workspace, first.workspace);
+    assert.equal(next.baseCommit, merged);
+    assert.equal(git(next.workspace, ["rev-parse", "HEAD"]), merged);
+    assert.equal(await readFile(join(next.workspace, "node_modules", "retained.txt"), "utf8"), "scratch\n");
+    const unrelated = task({ ...binding, currentCommit: merged }, "other", "peer");
+    const other = await custody.allocateForExecution(unrelated);
+    await commit(other.workspace, "other.txt", "independent\n");
+    const separate = await custody.seal({ ...unrelated, workspace: other.workspace });
+    await custody.mergeCandidate({ operationId: "other-merge", projectId: binding.projectId, candidateId: separate.candidateId,
+      repositoryId: binding.repositoryId, repositoryGeneration: 1, commitSha: separate.commitSha,
+      targetRef: binding.integrationRef, expectedTargetCommit: merged, requestedAt: NOW }, async () => {});
+    const head = (await custody.readProject(binding.projectId)).currentCommit;
+    const isolated = await restart().allocateForExecution(request("later", head));
+    assert.notEqual(isolated.workspace, first.workspace, "a different tree cannot move the shared branch under a peer");
+    assert.equal(git(first.workspace, ["rev-parse", "HEAD"]), merged);
+  }));
   await assertContractCase("FR-GIT-001: checkout preparation visits each directory once, preserves isolation and refuses a swapped parent", () => fixture(async ({ root, custody }) => {
     const source = join(root, "source");
     await mkdir(source);

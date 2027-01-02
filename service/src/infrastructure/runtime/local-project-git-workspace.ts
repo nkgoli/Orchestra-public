@@ -14,7 +14,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { isLocalGitBranchName, isProjectGitUpstreamRef, parseProjectGitUpstreamReceipt, parseProjectGitUpstreamSource,
-  parseTaskGitContract, parseTaskRepositoryChanges, taskGitHasTarget, type ProjectGitUpstreamSource, type TaskGitContract,
+  parseTaskGitContract, parseTaskRepositoryChanges, taskGitHasTarget, ownsRepositoryPath, isFeatureCheckout, type ProjectGitUpstreamSource, type TaskGitContract,
   reviewedProjectPath, validReviewedAssets, type ReviewedAssetBinding,
   DEFAULT_ADJUSTABLE_LIMITS, limitAmount, type AdjustableLimitsPort } from "../../domain/index.js";
 import type {
@@ -429,7 +429,12 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
   }
 
   /** Observe a selected folder on demand; full status uses copied objects/index and private configuration, while setup can request only branch/HEAD metadata. */
-  async inspectWorkspace(root: string, includeUntracked = true, inspectFiles = true): Promise<import("../../ports/index.js").ProjectWorkspaceInspection> {
+  inspectWorkspace(root: string, includeUntracked = true, inspectFiles = true): Promise<import("../../ports/index.js").ProjectWorkspaceInspection> {
+    return this.#inspectWorkspace(root, includeUntracked, inspectFiles, false);
+  }
+
+  /** A new feature writer may inherit ignored build dependencies, never stray inputs or Output. */
+  async #inspectWorkspace(root: string, includeUntracked: boolean, inspectFiles: boolean, feature: boolean): Promise<import("../../ports/index.js").ProjectWorkspaceInspection> {
     const sourceRoot = await canonicalDirectory(absolute(root));
     const observedAt = this.#options.now();
 
@@ -455,10 +460,14 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       // Read the copied index with service-owned config; source hooks, filters,
       // fsmonitor, credentials and config cannot execute. Only scratch can change.
       const status = await this.#git(scratch, ["--work-tree", sourceRoot, "status", "--porcelain=v2",
-        includeUntracked ? "--untracked-files=normal" : "--untracked-files=no"]);
+        includeUntracked ? "--untracked-files=normal" : "--untracked-files=no",
+        ...(feature ? ["--ignored=matching", "-z"] : [])]);
+      const dirty = feature
+        ? utf8(status).split("\0").some(entry => entry && entry !== "! .orchestra/" && entry !== "! node_modules/")
+        : status.length > 0;
       const after = await resolveSourceGit(sourceRoot);
       if (after.commit !== source.commit || after.branch !== source.branch) fail("PROJECT_GIT_SOURCE_CHANGED");
-      return { observedAt, hasFiles, git: status.length === 0 ? "clean" : "dirty",
+      return { observedAt, hasFiles, git: dirty ? "dirty" : "clean",
         ...(source.branch === undefined ? {} : { branch: source.branch }), headCommit: source.commit };
     } catch (error) {
       // An ordinary empty `git init` has a named HEAD and no refs or objects yet.
@@ -989,7 +998,8 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
           await this.#transfer(binding.repositoryPath, shared.gitCommonDirectory, [git.baseCommit], true);
           timing?.start("gitJoinSharedCheckout");
         }
-        if (!publishes && !await this.#ancestor(shared.gitCommonDirectory, git.baseCommit, head)) return undefined;
+        if (!publishes && !await this.#ancestor(shared.gitCommonDirectory, git.baseCommit, head) &&
+            !await this.#advanceFeature(binding, shared, git, head)) return undefined;
       }
       const checkout = shared ?? await this.#taskWorkspace(binding, sharedId, undefined, git.baseCommit, timing);
       timing?.start("gitSaveWorkspace");
@@ -1000,6 +1010,32 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       await this.#immutableJson(own, { ...member, workItemId } satisfies StoredTaskWorkspace);
       return base;
     });
+  }
+
+  /** Follow our own integration commit when its tree is already checked out.
+   * Compare-and-swap only the private branch. A divergent tree, changed ref
+   * or retained edit never triggers a reset, checkout or index rewrite. */
+  async #advanceFeature(binding: StoredBinding, shared: StoredTaskWorkspace, git: TaskGitContract, head: string): Promise<boolean> {
+    if (!isFeatureCheckout(git.sharedCheckout) || git.baseCandidate || git.historyPolicy || git.sourceCandidates ||
+        git.upstreamSource || git.targetRef || git.operation !== "work") return false;
+    const preferred = workBranch(binding.projectId, shared.workItemId);
+    const ref = `refs/heads/${shared.branch}`;
+    if (ref === binding.integrationRef || (shared.branch !== preferred &&
+        !new RegExp(`^${preferred}-[1-9][0-9]{0,2}$`, "u").test(shared.branch))) return false;
+    await boundGitWorktree(shared.workspace, shared.gitCommonDirectory, shared.gitDirectory);
+    const source = await resolveSourceGit(shared.workspace, true);
+    if (source.branch !== shared.branch || source.gitDirectory !== shared.gitDirectory ||
+        source.commonDirectory !== shared.gitCommonDirectory || source.commit !== head ||
+        git.baseCommit !== await this.#head(binding) ||
+        !await this.#ancestor(shared.gitCommonDirectory, head, git.baseCommit)) return false;
+    const [treeBytes, inspection] = await pairedGitReads(
+      () => this.#git(shared.gitCommonDirectory, ["rev-parse", `${head}^{tree}`, `${git.baseCommit}^{tree}`]),
+      () => this.#inspectWorkspace(shared.workspace, true, true, true),
+    );
+    const trees = utf8(treeBytes).trim().split(/\s+/u);
+    if (trees.length !== 2 || !SHA.test(trees[0]!) || trees[0] !== trees[1] ||
+        inspection.git !== "clean" || inspection.headCommit !== head || inspection.branch !== shared.branch) return false;
+    return (await this.#command(shared.gitCommonDirectory, ["update-ref", "--no-deref", ref, git.baseCommit, head])).code === 0;
   }
 
   /** Resolve the original shared join baseline without rewriting an immutable attempt or candidate. */
@@ -1382,6 +1418,13 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
       // remain untouched and do not gate submission; report-only has no declaration.
       // ADR-336: a declared path the rules refuse goes back to its owner, named.
       const declaredPaths = delivery?.paths ?? [];
+      // Other feature writers may already have commits on this branch. Validate
+      // each owner's report separately before inspecting the combined Git tree.
+      const owned = attempt.git.ownedPaths;
+      if (isFeatureCheckout(attempt.git.sharedCheckout) && owned) {
+        requireNoRepairs(declaredPaths.filter(path => !ownsRepositoryPath(owned, path))
+          .map(path => ({ path, rule: "unowned" as const })));
+      }
       const selectedCommit = delivery?.commitSha ?? source.commit;
       if (delivery?.mode === "commit") requireNoRepairs(declaredPaths.flatMap(changedPathRepair));
       if (delivery?.mode === "commit" && delivery.commitSha === undefined) await this.#requireCommittedPaths(sourceRoot, declaredPaths);
@@ -1586,6 +1629,34 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     }
   }
 
+  /** Identify a submitted tip by ancestry, never by timestamps, Task order, or the live checkout HEAD. */
+  async combinedCandidateTip(projectId: string, submissions: readonly { workItemId: string; candidateId: string }[]): Promise<string | undefined> {
+    if (submissions.length < 2) return undefined;
+    const binding = await this.#requireBinding(projectId);
+    const owners = new Map(submissions.map(item => [item.candidateId, item.workItemId]));
+    const candidates = await this.listCandidates(projectId, { candidateIds: [...owners.keys()] });
+    if (candidates.length !== submissions.length || candidates.some(item => owners.get(item.candidateId) !== item.workItemId)) {
+      fail("PROJECT_GIT_SOURCE_CANDIDATE_MISMATCH");
+    }
+    const first = candidates[0]!;
+    // A requested shared checkout can fall back to a retained branch. Keep
+    // those results on the ordinary, individually fenced integration path.
+    if (!first.git.sharedCheckout || candidates.some(item => item.git.sharedCheckout !== first.git.sharedCheckout ||
+        item.branch !== first.branch || item.git.baseCommit !== first.git.baseCommit)) return undefined;
+    const commits = [...new Set(candidates.map(candidate => candidate.commitSha))];
+    const tip = commits.length === 1 ? commits[0] : await this.#text(binding.repositoryPath, ["merge-base", "--independent", ...commits]);
+    // Multiple independent heads cannot equal one admitted SHA. A no-change
+    // sibling must never suppress verification of an actual source change.
+    return candidates.find(candidate => candidate.commitSha === tip && candidate.changedPaths.length > 0)?.candidateId;
+  }
+
+  /** Include every changed path relative to the actual project target. A join baseline may hide a sibling's earlier edits. */
+  async prospectiveChanges(projectId: string, candidateId: string, targetRef: string, targetCommit: string) {
+    const binding = await this.#requireBinding(projectId);
+    const treeSha = await this.#mergeTree(binding, await this.#requireCandidate(binding, candidateId), targetRef, targetCommit);
+    return { treeSha, paths: await this.#changedPaths(binding.repositoryPath, targetCommit, treeSha) };
+  }
+
   /** Preview only the bound candidate and target in private custody. No index, checkout, hooks or target ref changes. */
   async previewCandidateMerge(projectId: string, candidateId: string, targetRef: string, targetCommit: string): Promise<string> {
     const binding = await this.#requireBinding(projectId);
@@ -1671,9 +1742,35 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     for (const selected of input.candidates) {
       const candidate = await this.#requireCandidate(binding, selected.candidateId);
       if (candidate.commitSha !== selected.commitSha) fail("PROJECT_GIT_UNDO_CONTRACT_CHANGED");
-      results.set(candidate.commitSha, candidate);
+      // Two owners can legitimately seal the same tip. Keep both scopes.
+      results.set(candidate.candidateId, candidate);
     }
     return { binding, results };
+  }
+
+  /** Restore just this Task's side of a shared merge in a private temporary
+   * index. Raw index records use literal paths and never change a live checkout. */
+  async #featureUndoTree(binding: StoredBinding, before: string, after: string, owned: readonly string[]): Promise<string> {
+    const repository = binding.repositoryPath;
+    const paths = await this.#changedPaths(repository, before, after);
+    const selected = new Set(paths.filter(path => ownsRepositoryPath(owned, path)));
+    if (selected.size === paths.length) return this.#text(repository, ["rev-parse", before + "^{tree}"]);
+    const removals = [...selected].map(path => `0 ${"0".repeat(before.length)}\t${path}\0`);
+    const restores = (await this.#files(repository, before)).filter(file => selected.has(file.path))
+      .map(file => `${file.mode} ${file.objectId}\t${file.path}\0`);
+    const scratch = await this.#scratch(binding.projectId);
+    try {
+      const run = async (args: string[], input?: Buffer) => {
+        const result = await this.#command(repository, args, input, MAX_METADATA_BYTES, false, join(scratch, "index"));
+        if (result.code !== 0) fail("PROJECT_GIT_UNDO_FAILED");
+        return result.stdout;
+      };
+      await run(["read-tree", after]);
+      await run(["update-index", "-z", "--index-info"], Buffer.from([...removals, ...restores].join("")));
+      const tree = utf8(await run(["write-tree"])).trim();
+      if (!SHA.test(tree)) fail("PROJECT_GIT_UNDO_FAILED");
+      return tree;
+    } finally { await this.#removeScratch(scratch); }
   }
 
   async #undoTree(binding: StoredBinding, input: ProjectGitRevertOperation, results: ReadonlyMap<string, ProjectGitCommitCandidate>) {
@@ -1681,16 +1778,20 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
     const applications = await this.#resultApplications(binding, observed, results);
     if (applications.length === 0) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
     let current = observed, treeSha = "";
-    for (const { before, after } of applications) {
+    for (const { before, after, owned } of applications) {
       // A commit from `after` back to the tree before it: its merge base with the branch is `after`, so the
       // three-way merge takes out exactly what that merge brought in and keeps every later change.
-      const beforeTree = await this.#text(binding.repositoryPath, ["rev-parse", before + "^{tree}"]);
+      const beforeTree = owned ? await this.#featureUndoTree(binding, before, after, owned)
+        : await this.#text(binding.repositoryPath, ["rev-parse", before + "^{tree}"]);
       const reversal = await this.#commitTree(binding, beforeTree, [after], "Reverse " + after, input.requestedAt);
       const merged = await this.#command(binding.repositoryPath, ["merge-tree", "--write-tree", current, reversal]);
       if (merged.code === 1) fail("PROJECT_GIT_UNDO_CONFLICT");
       if (merged.code !== 0) fail("PROJECT_GIT_UNDO_FAILED");
       treeSha = utf8(merged.stdout).trim().split("\n")[0]!;
       if (!SHA.test(treeSha)) fail("PROJECT_GIT_UNDO_FAILED");
+      if (owned && (await this.#changedPaths(binding.repositoryPath, current, treeSha)).some(path => !ownsRepositoryPath(owned, path))) {
+        fail("PROJECT_GIT_UNDO_CONFLICT");
+      }
       current = await this.#commitTree(binding, treeSha, [current], "Undo step", input.requestedAt);
     }
     if (treeSha === await this.#text(binding.repositoryPath, ["rev-parse", observed + "^{tree}"])) fail("PROJECT_GIT_UNDO_NOTHING_MERGED");
@@ -1814,15 +1915,37 @@ export class LocalProjectGitWorkspace implements ProjectGitWorkspacePort {
    * result, or a result published by fast-forward, which runs from its recorded target to its own commit.
    */
   async #resultApplications(binding: StoredBinding, head: string, results: ReadonlyMap<string, ProjectGitCommitCandidate>):
-    Promise<readonly { readonly before: string; readonly after: string }[]> {
+    Promise<readonly { readonly before: string; readonly after: string; readonly owned?: readonly string[] }[]> {
     const history = (await this.#text(binding.repositoryPath, ["rev-list", "--first-parent", "--parents", `--max-count=${MAX_UNDO_HISTORY}`, head]))
       .split("\n").filter(Boolean).map(line => line.split(" "));
     const firstParents = new Set(history.map(([commit]) => commit));
-    const applications: { readonly before: string; readonly after: string }[] = [];
+    const targets = new Map<string, ProjectGitCommitCandidate>();
+    const selected = new Map<string, string[]>();
+    for (const candidate of results.values()) {
+      const { git, commitSha } = candidate;
+      if (!isFeatureCheckout(git.sharedCheckout) || !git.ownedPaths?.length || git.targetRef) {
+        targets.set(commitSha, candidate);
+        continue;
+      }
+      // A covered member need not be a direct parent. Find the first merge
+      // that introduced this candidate, even if many later merges contain it.
+      let lo = 0, hi = history.length;
+      while (lo < hi) {
+        const index = Math.floor((lo + hi) / 2);
+        if (await this.#ancestor(binding.repositoryPath, commitSha, history[index]![0]!)) lo = index + 1;
+        else hi = index;
+      }
+      const [commit, first, second] = history[lo - 1] ?? [];
+      if (!commit || !first || !second || await this.#ancestor(binding.repositoryPath, commitSha, first)) continue;
+      selected.set(commit, [...(selected.get(commit) ?? []), ...git.ownedPaths]);
+    }
+    const applications: { before: string; after: string; owned?: readonly string[] }[] = [];
     for (const [commit, first, ...others] of history) {
       if (commit === undefined || first === undefined) continue;
-      if (others.some(parent => results.has(parent))) { applications.push({ before: first, after: commit }); continue; }
-      const target = results.get(commit)?.git.expectedTargetCommit;
+      const owned = selected.get(commit);
+      if (owned) { applications.push({ before: first, after: commit, owned }); continue; }
+      if (others.some(parent => targets.has(parent))) { applications.push({ before: first, after: commit }); continue; }
+      const target = targets.get(commit)?.git.expectedTargetCommit;
       if (target !== undefined && SHA.test(target) && firstParents.has(target)) applications.push({ before: target, after: commit });
     }
     return applications;

@@ -223,6 +223,10 @@ export async function verifyContract() {
     const room = { sessionId: "room-1", topic: "API", participantAgentIds: ["web", "api"], maxContributionsPerParticipant: 2, maxContributionBytes: 512 };
     for (const [label, value, expected] of [
       ["code", task(), "image"],
+      ["shared feature", task({ git: { operation: "work", sharedCheckout: "feature-" + "1".repeat(32) } }), "board,image"],
+      ["shared request", task({ git: { operation: "work", sharedCheckout: "request-" + "2".repeat(32) } }), "board,image"],
+      ["isolated", task({ git: { operation: "work" } }), "image"],
+      ["remote", task({ remoteExecution: {}, git: { operation: "work", sharedCheckout: "feature-" + "3".repeat(32) } }), "image"],
       ["evidence only", task({ artifactPolicy: "evidenceOnly" }), "none"],
       ["design kind", task({}, { scope: { workKind: "design" } }), "design,image"],
       ["cites a design in its criteria", task({ acceptanceCriteria: ["Match the Home screen of Designs/shop-app."] }), "design,sharedhtml,image"],

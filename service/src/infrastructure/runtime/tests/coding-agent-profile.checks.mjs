@@ -4,6 +4,7 @@ import { ORCHESTRA_GIT_WORKFLOW } from "../../../../dist/infrastructure/runtime/
 import { ORCHESTRA_AGENT_SKILLS } from "../../../../dist/infrastructure/runtime/orchestra-agent-skills.js";
 import { taskAttemptNotes, taskManagerResponsePrompt } from "../../../../dist/infrastructure/runtime/coding-agent-profile.js";
 import { retainedConversationTaskPrompt } from "../../../../dist/infrastructure/runtime/local-coding-agent-work-executor.js";
+import { taskToolGroups } from "../../../../dist/infrastructure/runtime/task-tool-groups.js";
 import { taskDesignSkillInstructions } from "../../../../dist/domain/index.js";
 import { compactWorkingSet } from "../../../../dist/infrastructure/runtime/task-model-context.js";
 import {
@@ -44,6 +45,12 @@ export async function verifyContract() {
     const git = { repositoryId: "repository:1", repositoryGeneration: 1, baseCommit: "a".repeat(40), operation: "work", sharedCheckout: "request-1" };
     const assigned = { ...task, executionContract: { ...task.executionContract, git } };
     const prompt = taskPrompt("Codex", assigned, resolved);
+    const shared = { ...assigned, executionContract: { ...assigned.executionContract, git: { ...git, sharedCheckout: "feature-" + "b".repeat(32) } } };
+    assert.match(taskPrompt("Codex", shared, resolved), /feature_board.*untrusted.*Never poll/u);
+    assert.doesNotMatch(prompt, /feature_board/u);
+    assert.ok(taskToolGroups(shared, resolved).includes("board"));
+    const solo = { ...assigned, executionContract: { ...assigned.executionContract, git: { ...git, sharedCheckout: "request-" + "a".repeat(32) } } };
+    assert.equal(taskToolGroups(solo, resolved).includes("board"), false);
     assert.match(prompt, /GIT \| .*assigned checkout.*Never reset, stash, clean or overwrite/u);
     assert.match(prompt, /SHARED CHECKOUT \| .*another Task's files/u);
     assert.match(prompt, /Never stage or commit output\/.*without repositoryChanges/u);

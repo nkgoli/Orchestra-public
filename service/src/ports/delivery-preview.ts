@@ -105,6 +105,8 @@ export interface NodeWebPreviewRuntimePort {
  * project Preview or another Task's, and stops when that attempt ends. Both identities come from the bridge grant.
  */
 export interface DeliveryPreviewTaskScope {
+  /** Optional service-only identity of a verified feature build. Never supplied by the agent. */
+  readonly featureBuild?: { readonly sharedCheckout: string; readonly revision: string };
   readonly workItemId: string;
   readonly attemptId: string;
 }

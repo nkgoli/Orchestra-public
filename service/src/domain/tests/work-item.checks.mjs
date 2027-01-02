@@ -5,7 +5,7 @@ import {
   WORK_ITEM_STATES,
   parseTaskGitContract,
   taskGitHasTarget,
-  ownedPathsOverlap,
+  ownedPathsOverlap, ownsRepositoryPath,
   parseProjectGitUpstreamRefreshCommand,
   parseTaskGitUpstreamRefresh,
   parseProjectGitUpstreamReceipt,
@@ -187,6 +187,12 @@ export async function verifyContract() {
     assert.equal(ownedPathsOverlap("src/", "src/ui/app.ts"), true);
     assert.equal(ownedPathsOverlap("src/api", "src/api/"), true);
     assert.equal(ownedPathsOverlap("src/api/", "src/apiclient/"), false);
+    assert.equal(ownedPathsOverlap("src/api/", "Src/API. /page.ts"), true);
+    assert.equal(ownedPathsOverlap("docs/Caf\u00e9", "docs/Cafe\u0301/a"), true);
+    assert.equal(ownsRepositoryPath(["src/api/"], "src/api/file.ts"), true);
+    for (const path of ["src/API/file.ts", "src/api/../other", "src/apiclient", "src"]) {
+      assert.equal(ownsRepositoryPath(["src/api/"], path), false, path);
+    }
   });
   await assertContractCase("PM-126: Work Items retain frozen hierarchy coordinates", () => {
     const transition = createWorkItem({

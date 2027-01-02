@@ -2,16 +2,19 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { copyFile, link, mkdir, mkdtemp, readFile, writeFile, realpath, rm, lstat, open, symlink } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute, delimiter } from "node:path";
-import { LocalProjectGitWorkspace, LocalCodingAgentWorkspacePool, LocalCodingAgentWorkExecutor,
+import { LocalProjectGitWorkspace, LocalProjectCheckRunner, LocalCodingAgentWorkspacePool, LocalCodingAgentWorkExecutor,
   AgentBackendPersistentSessionFactory, captureTaskGitEvidence } from "../../../../dist/infrastructure/runtime/index.js";
 import { hardenedGitArguments, hardenedGitEnvironment } from "../../../../dist/infrastructure/runtime/hardened-git.js";
+import { featureBuildHint } from "../../../../dist/infrastructure/runtime/feature-build-inputs.js";
 import { materializeReviewedAssets, reviewedAssetDirectory, reviewedVideoInputs } from "../../../../dist/infrastructure/runtime/reviewed-asset-materializer.js";
 import { reviewedProjectPath } from "../../../../dist/domain/reviewed-asset.js";
-import { FakeAgentBackend } from "../../../../../testkit/src/index.mjs";
+import { FakeAgentBackend, FakeEventStore } from "../../../../../testkit/src/index.mjs";
+import { CandidateMergeService, ProjectCheckService, TaskResultMergeService } from "../../../../dist/application/index.js";
 import { taskInstructionFixture } from "./fixtures/task-instructions.mjs";
 import { taskBootstrapContext, taskReplyContinuity } from "../../../../dist/infrastructure/runtime/task-model-context.js";
 
@@ -305,6 +308,106 @@ export async function verifyTaskSourceKnowledge() {
   }
 }
 
+/** Exercise feature settlement with real commits, the durable merge ledger and configured project checks. */
+async function verifyFeatureMerge(custody, root) {
+  const projectId = "shared-feature";
+  const sourceRoot = join(root, "feature-source");
+  await mkdir(sourceRoot);
+  await writeFile(join(sourceRoot, "api.txt"), "baseline");
+  const binding = await custody.prepareProject({ projectId, repositoryId: "feature-repo", repositoryGeneration: 1, sourceRoot, sourceKind: "files" });
+  const sharedCheckout = "feature-" + "a".repeat(32);
+  const allocate = async name => {
+    const contract = { repositoryId: binding.repositoryId, repositoryGeneration: 1, operation: "work",
+      baseCommit: binding.initialCommit, sharedCheckout, ownedPaths: [name + ".txt"] };
+    const attempt = await custody.allocate({ projectId, workItemId: "task:" + name, agentId: name, attemptId: "run-" + name, fence: 1, git: contract });
+    await custody.activateAttempt(attempt, async () => {});
+    const state = { projectId, tenantId: "tenant", kind: "implementation", id: attempt.workItemId, version: 1,
+      lifecycle: "IN_PROGRESS", waitKind: "NONE", links: [], submissions: [],
+      executionContract: { action: "work", artifactPolicy: "workspaceChanges", git: contract } };
+    return { state, attempt, submit: async () => {
+      const file = name + ".txt";
+      await writeFile(join(attempt.workspace, file), name);
+      git(attempt.workspace, ["add", "--", file]);
+      git(attempt.workspace, ["commit", "-q", "-m", name, "--", file]);
+      const sealed = await custody.seal({ ...attempt, repositoryChanges: { mode: "commit", paths: [file] } });
+      state.lifecycle = "VERIFYING";
+      state.version++;
+      state.submissions = [{ artifactRefs: ["artifact:git-candidate:" + sealed.candidateId] }];
+      return sealed;
+    } };
+  };
+  const ui = await allocate("ui"), api = await allocate("api");
+  assert.equal(ui.attempt.workspace, api.attempt.workspace);
+  let count = 0;
+  const runs = [], launches = [];
+  // Stub only the process owner. Use real check folders and scoped file evidence.
+  const runner = new LocalProjectCheckRunner({
+    folders: custody, parentEnvironment: {}, receiptRoot: join(root, "feature-receipts"),
+    launcher: async () => ({ command, cwd }) => {
+      const child = new EventEmitter();
+      readFile(join(cwd, command + ".txt"), "utf8").then(content => {
+        launches.push(content);
+        child.emit("exit", 0);
+      }, () => child.emit("exit", 1));
+      return { child, stop: async () => {} };
+    },
+  });
+  const common = { tenantId: "tenant", events: new FakeEventStore(), now: () => NOW, createId: () => "entry-" + ++count,
+    digest: input => createHash("sha256").update(input).digest("hex") };
+  const candidate = custody.readCandidate.bind(custody);
+  const checks = new ProjectCheckService({ ...common, runner, candidate, settled: () => {} });
+  await checks.update(projectId, { actor: { kind: "human", id: "owner" }, correlationId: "configure", idempotencyKey: "checks:feature",
+    expectedVersion: 0, settings: { holdMerge: true, commands: ["ui", "api"].map(name =>
+      ({ name, command: name, fileScope: { feature: name, inputs: [name + ".txt"] } })) } });
+  const merges = new CandidateMergeService({ ...common, actor: { kind: "service", id: "orchestra-sidecar" },
+    context: async (project, id) => ({ projectRevision: 1, candidate: await candidate(project, id), ...await custody.observeCandidateMerge(project, id) }),
+    merge: async (operation, validate) => { runs.push(operation); return custody.mergeCandidate(operation, validate); } });
+  const states = [ui.state, api.state], automatic = new Set(states.map(task => task.id));
+  const service = new TaskResultMergeService({ candidate, checks, merges, featureWork: async () => ({ states, automatic }),
+    combinedTip: custody.combinedCandidateTip.bind(custody), prospectiveChanges: custody.prospectiveChanges.bind(custody),
+    preview: custody.previewCandidateMerge.bind(custody) });
+  const settle = task => service.merge(task.state, { retryBlocked: false });
+  const first = await ui.submit();
+  await service.prepare(ui.state);
+  await checks.idle();
+  assert.deepEqual(launches, ["ui", "baseline"], "an early result gets its checks while its peer works");
+  assert.equal((await settle(ui)).status, "waiting");
+  assert.equal(runs.length, 0);
+  const last = await api.submit();
+  await assert.rejects(custody.combinedCandidateTip(projectId, [
+    { candidateId: first.candidateId, workItemId: api.state.id },
+    { candidateId: last.candidateId, workItemId: ui.state.id },
+  ]), /PROJECT_GIT_SOURCE_CANDIDATE_MISMATCH/u, "a feature label never substitutes for candidate ownership");
+  await service.prepare(api.state);
+  await checks.idle();
+  assert.deepEqual(launches, ["ui", "baseline", "api"], "the final tree reuses only independently verified inputs");
+  assert.equal((await checks.detail(projectId, last.candidateId)).results[0].reasonCode, "PROJECT_CHECKS_INPUTS_UNCHANGED");
+  automatic.delete(api.state.id);
+  assert.equal((await settle(ui)).status, "waiting", "a pending review cannot be adopted by a sibling");
+  automatic.add(api.state.id);
+  const [covered, final] = await Promise.all([settle(ui), settle(api)]);
+  assert.equal(covered.status, "merged", JSON.stringify(covered));
+  assert.equal(final.status, "merged", JSON.stringify(final));
+  assert.equal(covered.candidateId, first.candidateId);
+  assert.equal(final.candidateId, last.candidateId);
+  assert.equal(runs.length, 1, "one target update across the whole feature");
+  assert.equal(runs[0].expectedTreeSha, last.treeSha);
+  assert.equal(launches.length, 3, "no redundant verification during target update or receipt recording");
+  for (const { candidateId } of [first, last]) assert.equal((await custody.observeCandidateMerge(projectId, candidateId)).containsCandidate, true);
+
+  // Both the covered member and the final tip can still be undone independently.
+  const undo = (...members) => ({ operationId: "undo:feature", projectId, repositoryId: binding.repositoryId, repositoryGeneration: 1,
+    expectedTargetCommit: final.targetCommit, targetRef: final.targetRef, title: "Feature", requestedAt: NOW,
+    candidates: members.map(({ candidateId, commitSha }) => ({ candidateId, commitSha })) });
+  assert.deepEqual(await custody.previewRevertMerges(undo(first)), ["ui.txt"]);
+  assert.deepEqual(await custody.previewRevertMerges(undo(last)), ["api.txt"]);
+  assert.deepEqual(await custody.previewRevertMerges(undo(first, last)), ["api.txt", "ui.txt"]);
+  const undone = await custody.revertMerges(undo(last), async () => {});
+  assert.equal(undone.status, "applied");
+  assert.equal(await readFile(join(binding.workspaceRoot, "api.txt"), "utf8"), "baseline");
+  assert.equal(await readFile(join(binding.workspaceRoot, "ui.txt"), "utf8"), "ui");
+}
+
 /** Exercise assignment, output sealing, retained-checkout handoff and native Git delivery through the production pool. */
 export async function verifyProjectGitPoolContract() {
   await verifyTaskSourceKnowledge();
@@ -320,6 +423,7 @@ try {
   assert.equal(data.length, 105);
   const custody = new LocalProjectGitWorkspace({ stateRoot: join(data, "project-git"), workspaceRoot: join(data, "project-workspaces"),
     now: () => NOW, createId: () => "fixture-" + ++ordinal });
+  await verifyFeatureMerge(custody, root);
   const binding = await custody.prepareProject({ projectId: "project", repositoryId: "repo", repositoryGeneration: 1, sourceKind: "empty" });
   const recoveryRecords = new Map();
   const recoveryStore = { /** Return a detached recovery record from the in-memory store. */
@@ -374,6 +478,34 @@ try {
     await custody.activateAttempt(attempt, async () => {});
     return { input, attempt, seal: () => custody.seal({ ...input, workspace: attempt.workspace }) };
   };
+  // Two independent owners see one installation and test configuration. Matching
+  // package coordinates do not authorize another Task's edits or substitute for its tests.
+  const sharedCheckout = "feature-" + "9".repeat(32);
+  const owner = await member("task:feature-install", sharedGit({ sharedCheckout, ownedPaths: ["package.json", "package-lock.json"] }));
+  const featureRoot = owner.attempt.workspace;
+  const dependencies = { fixture: "1.2.3" };
+  const packages = { "node_modules/fixture": { version: "1.2.3", integrity: "sha512-fixture" } };
+  const pkg = { dependencies, scripts: { build: "untrusted text", test: "do not run" } };
+  await writeFile(join(featureRoot, "package.json"), JSON.stringify(pkg));
+  await writeFile(join(featureRoot, "package-lock.json"), JSON.stringify({ packages: { "": { dependencies }, ...packages } }));
+  await mkdir(join(featureRoot, "node_modules", "fixture"), { recursive: true });
+  await writeFile(join(featureRoot, "node_modules", ".package-lock.json"), JSON.stringify({ packages }));
+  await writeFile(join(featureRoot, "node_modules", "fixture", "index.js"), "installation retained");
+  const peer = await member("task:feature-test", sharedGit({ sharedCheckout, ownedPaths: ["tests/"] }));
+  assert.equal(peer.attempt.workspace, featureRoot);
+  assert.equal(await readFile(join(peer.attempt.workspace, "node_modules", "fixture", "index.js"), "utf8"), "installation retained");
+  const inspect = () => featureBuildHint(peer.attempt.workspace, sharedCheckout);
+  const ready = await inspect();
+  assert.match(ready, /Reuse node_modules.*build, test/u);
+  assert.doesNotMatch(ready, /untrusted text|do not run/u);
+  assert.equal(await featureBuildHint(featureRoot, "request-legacy"), undefined);
+  await writeFile(join(featureRoot, "package.json"), JSON.stringify({ ...pkg, dependencies: { fixture: "2.0.0" } }));
+  assert.doesNotMatch(await inspect(), /Reuse node_modules/u);
+  await writeFile(join(featureRoot, "package.json"), JSON.stringify(pkg));
+  await writeFile(join(featureRoot, "node_modules", ".package-lock.json"), JSON.stringify({ packages: {} }));
+  assert.doesNotMatch(await inspect(), /Reuse node_modules/u);
+  await writeFile(join(featureRoot, "node_modules", ".package-lock.json"), "{");
+  assert.equal(await inspect(), undefined);
   const sharedA = await member("task:shared-a", sharedGit({ ownedPaths: ["a/"] }));
   const sharedB = await member("task:shared-b", sharedGit({ ownedPaths: ["b/"] }));
   assert.equal(sharedB.attempt.workspace, sharedA.attempt.workspace, "parallel writers share one checkout");

@@ -1,4 +1,5 @@
 /** Attempt-scoped capability sessions, context bindings and durable typed update acknowledgement for coding runtimes. In-memory deduplication supplements the sink’s ledger; session presence alone is not live Task authority. */
+import { featureBoardGroup } from "./feature-board.js";
 import type {
   AgentBridgeProvisioningContext,
   AgentBridgeProvisionedSession,
@@ -51,6 +52,7 @@ export interface AgentBridgeServiceOptions {
 }
 
 interface Session {
+  readonly notifyFeatureBoard?: NonNullable<AgentBridgeProvisioningContext["notifyFeatureBoard"]>;
   readonly creationOutput?: NonNullable<AgentBridgeProvisioningContext["creationOutput"]>;
   readonly helperWorkspace?: NonNullable<AgentBridgeProvisioningContext["helperWorkspace"]>;
   packet: AgentBridgeTaskPacket;
@@ -172,6 +174,7 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
       packet: structuredClone(packet),
       subjectId,
       tokenDigest: capability.tokenDigest,
+      ...(context?.notifyFeatureBoard ? { notifyFeatureBoard: context.notifyFeatureBoard } : {}),
       ...(context?.creationOutput ? { creationOutput: context.creationOutput } : {}),
       ...(context?.helperWorkspace ? { helperWorkspace: context.helperWorkspace } : {}),
       ...(runtimeBinding === undefined ? {} : { runtimeBinding: structuredClone(runtimeBinding) }),
@@ -257,6 +260,22 @@ export class AgentBridgeService implements AgentBridgeProvisioningPort {
     return session === undefined || session.revoked
       ? null
       : structuredClone(session.packet);
+  }
+
+  /** Resolve live sessions sharing both the authorized group and the physical
+   * workspace. A fallback checkout with the same label stays isolated. */
+  featureBoardSessions(subjectId: string) {
+    const sender = this.#bySubject.get(subjectId);
+    if (!sender?.workspaceRoot || sender.revoked || isFeatureScoped(sender.packet)) return [];
+    const group = featureBoardGroup(sender.packet.task);
+    if (!group) return [];
+    return [sender, ...this.#bySubject.values()].flatMap((session, i) => {
+      if ((i > 0 && session === sender) || session.revoked || isFeatureScoped(session.packet) ||
+          session.workspaceRoot !== sender.workspaceRoot || featureBoardGroup(session.packet.task) !== group) return [];
+      const { packet, assertCurrent, revoked } = this.captureExecutionSession(session.subjectId);
+      return [{ subjectId: session.subjectId, packet, assertCurrent, revoked,
+        ...(session.notifyFeatureBoard ? { notify: session.notifyFeatureBoard } : {}) }];
+    });
   }
 
   /** Internal exact-address lookup; never exposed as an agent directory. */

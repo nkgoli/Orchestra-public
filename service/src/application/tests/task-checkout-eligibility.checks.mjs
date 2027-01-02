@@ -61,6 +61,26 @@ export async function verifyContract() {
     assert.deepEqual(names({ checkouts: [group("old", [old.id])], tasks: [old, queued] }), [], "member contract labels provide a second exact protection");
   });
 
+  await assertContractCase("FR-GIT-001/NFR-REL-001: split feature leases retire together only after the last review, recovery and retention fence clears", () => {
+    const key = "feature-" + "a".repeat(32);
+    const contract = { executionContract: { git: { sharedCheckout: key } } };
+    const checkouts = [group("original", ["task:old"], [key]), group("fallback", ["task:recent"]), group("other", ["task:other"])];
+    const tasks = [task("task:old", contract), task("task:other"), task("task:recent", contract)];
+    const member = extra => [...tasks.slice(0, 2), task("task:recent", { ...contract, ...extra })];
+    assert.deepEqual(names({ checkouts, tasks }), ["original", "fallback", "other"]);
+    for (const pending of [{ lifecycle: "VERIFYING" }, { reconciliationRequired: true },
+      { resolutions: [{ generation: 1, resolvedAt: "2026-10-24T00:00:00Z" }] }]) {
+      assert.deepEqual(names({ checkouts, tasks: member(pending) }), ["other"]);
+      assert.deepEqual(names({ checkouts: checkouts.filter(group => group.workspaceId !== "fallback"),
+        tasks: member(pending) }), ["other"], "Task contract protects an older lease before allocation");
+    }
+    assert.deepEqual(names({ checkouts, tasks, protectedWorkItemIds: ["task:recent"] }), ["other"]);
+    assert.deepEqual(names({ checkouts, tasks, attention: [source("merge", "agentMerge",
+      { agentMerge: { workItemId: "task:old" } })] }), ["other"], "pending integration keeps feature files");
+    assert.deepEqual(names({ checkouts: [...checkouts, group("unknown", ["task:missing"], [key])], tasks }),
+      ["other"], "an unresolved alias retains the feature");
+  });
+
   await assertContractCase("FR-GIT-001/NFR-REL-001: nonclosed hard or soft dependencies and review subjects protect their saved source checkouts", () => {
     const live = task("task:live", { lifecycle: "IN_PROGRESS", links: [
       { kind: "depends_on", sourceId: "task:live", targetId: "task:a", hard: true },
